@@ -320,7 +320,13 @@ bool IRKCaptureComponent::stop_advertising(bool host_task, uint32_t hold_off) {
       advertising_ = still_active;
       adv_stop_retry_time_ =
           still_active ? deadline_after(now_ms(), TimingConfig::ADV_RETRY_MS) : 0;
-      if (!still_active) adv_hold_off_stop_ = 0;
+      if (!still_active) {
+        adv_hold_off_stop_ = 0;
+      } else if (hold_off != 0 && hold_off_pending_locked_(hold_off)) {
+        // A failed controller stop needs the same retry as a busy BLE lock.
+        // Retain only the deadline that still owns this pause.
+        adv_hold_off_stop_ = hold_off;
+      }
     }
   }
   if (lock_timeout) {
