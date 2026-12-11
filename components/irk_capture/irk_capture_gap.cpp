@@ -866,7 +866,10 @@ void IRKCaptureComponent::on_connect(uint16_t conn_handle) {
                                                       : CaptureOrigin::UNKNOWN;
       // A bond can outlive a cancelled fallback timer or a failed unpair.
       // Give REPEAT_PAIRING a chance to replace it before disconnecting.
-      if (check_key && !accepted_key_locked_(desc.peer_id_addr.type, addr, irk))
+      // A bond whose fresh pairing still has a delayed read queued is not
+      // a leftover: that read publishes it, so do not unpair it here.
+      if (check_key && !accepted_key_locked_(desc.peer_id_addr.type, addr, irk) &&
+          !capture_pending_locked_(desc.peer_id_addr))
         connection_origin_ = CaptureOrigin::UNCLAIMED_BOND;
     }
   }

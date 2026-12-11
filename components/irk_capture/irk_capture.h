@@ -739,6 +739,25 @@ class IRKCaptureComponent : public Component {
   };
   std::array<PeerTimer, PEER_TIMER_CAPACITY> post_disc_timers_ {};
   std::array<PeerTimer, PEER_TIMER_CAPACITY> late_enc_timers_ {};
+  // Caller holds state_mutex_. True while a fresh pairing or re-pair from an
+  // earlier connection still has a delayed read queued for this peer. Its bond
+  // is not yet in irk_cache_, but it is not a leftover either: a quick
+  // reconnect must leave it for that read rather than unpair it or fail.
+  bool capture_pending_locked_(const ble_addr_t& peer) const {
+    for (const auto* timers : { &post_disc_timers_, &late_enc_timers_ }) {
+      for (const auto& timer : *timers) {
+        if (timer.due_ms == 0 || timer.peer_id.type != peer.type ||
+            (timer.origin != CaptureOrigin::FRESH && timer.origin != CaptureOrigin::REPAIR) ||
+            capture_cancelled_locked_(timer.connection_generation))
+          continue;
+        bool same = true;
+        for (size_t i = 0; i < sizeof(peer.val); ++i)
+          same = same && timer.peer_id.val[i] == peer.val[i];
+        if (same) return true;
+      }
+    }
+    return false;
+  }
 
   // Both deadlines terminate the same connection and share one retry budget.
   // Once started, recovery continues until disconnect or host reset, even if

@@ -292,6 +292,9 @@ void publish_and_log_irk(IRKCaptureComponent* self, const ble_addr_t& peer_id_ad
         !self->accepted_key_locked_(peer_id_addr.type, addr_str, irk_hex)) {
       if (self->connection_generation_ == connection_generation) {
         self->irk_gave_up_ = true;
+        // An earlier fresh pairing's delayed read still owns this key and
+        // reports its own outcome. Leave this reconnect quiet until then.
+        if (self->capture_pending_locked_(peer_id_addr)) return;
         self->report_capture_failure_locked_(connection_generation);
         if (self->advertising_requested_) {
           self->adv_restart_time_ =
