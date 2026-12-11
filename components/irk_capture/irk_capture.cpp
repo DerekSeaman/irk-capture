@@ -270,10 +270,20 @@ void IRKCaptureComponent::publish_irk_to_sensors(const std::string& irk_hex,
   if (connected_ && connection_generation != 0 && connection_generation == connection_generation_) {
     irk_gave_up_ = true;
   }
-  // An older delayed result must not overwrite the outcome of a newer pairing.
-  if (connection_generation != 0 && last_result_generation_ != 0 &&
-      static_cast<int32_t>(connection_generation - last_result_generation_) < 0)
-    return;
+  // History already coalesced duplicate reads. Deliver a genuine late
+  // capture through its event arguments without rolling the sensors back.
+  const bool older = connection_generation != 0 && last_result_generation_ != 0 &&
+                     static_cast<int32_t>(connection_generation - last_result_generation_) < 0;
+  const bool new_capture = capture_event && (connection_generation == 0 ||
+                                             capture_result_generation_ != connection_generation);
+  if (new_capture && !capture_triggers_.empty()) {
+    if (pending_capture_events_.size() < CAPTURE_EVENT_CAPACITY) {
+      pending_capture_events_.push_back({ irk_hex, addr_str, check, !older });
+    } else if (pending_capture_event_drops_ != UINT32_MAX) {
+      ++pending_capture_event_drops_;
+    }
+  }
+  if (older) return;
   // Commit automatic OFF with its accepted result. A new wizard begin can
   // then snapshot that result and request ON without an older callback's
   // logging tail switching the new attempt back off. loop() stops an idle
@@ -292,7 +302,7 @@ void IRKCaptureComponent::publish_irk_to_sensors(const std::string& irk_hex,
   // restore its IRK over a no-IRK failure (or an empty sensor), but must never
   // replace another device's result while the user is copying it.
   if (capture_event) {
-    if (connection_generation == 0 || capture_result_generation_ != connection_generation) {
+    if (new_capture) {
       capture_result_.sequence++;
       if (capture_result_.sequence == 0) capture_result_.sequence = 1;
       capture_result_.irk = irk_hex;
@@ -300,15 +310,6 @@ void IRKCaptureComponent::publish_irk_to_sensors(const std::string& irk_hex,
       capture_result_.verification = check;
       capture_result_.connection_generation = connection_generation;
       capture_result_generation_ = connection_generation;
-      if (!capture_triggers_.empty()) {
-        if (pending_capture_events_.size() < CAPTURE_EVENT_CAPACITY) {
-          pending_capture_events_.push_back({ irk_hex, addr_str, check });
-        } else if (pending_capture_event_drops_ != UINT32_MAX) {
-          // Never overwrite an event already awaiting delivery. Keep the latest
-          // result/history available and report this exceptional loss on loop().
-          ++pending_capture_event_drops_;
-        }
-      }
     }
     capture_status_ = CaptureStatus::CAPTURED;
     status_result_hold_until_ = deadline_after(now_ms(), TimingConfig::STATUS_RESULT_HOLD_MS);
@@ -413,19 +414,21 @@ void IRKCaptureComponent::flush_pending_publishes_() {
   if (b.name_pub && ble_name_text_) ble_name_text_->publish_state(b.name_val);
   // Drain this snapshot in order. A callback may stage more work, which stays
   // queued for the next flush rather than extending this batch indefinitely.
-  // Each event's sensors and terminal Status are visible before its automation.
+  const CaptureEvent* displayed = nullptr;
   for (const auto& event : b.capture_events) {
-    publish_result_entities_(event.irk, event.mac, event.verification);
-    publish_status_if_changed_("captured");
+    if (event.update_entities) {
+      publish_result_entities_(event.irk, event.mac, event.verification);
+      publish_status_if_changed_("captured");
+      displayed = &event;
+    }
     const std::string verification = irk_check_name(event.verification);
     for (auto* trigger : capture_triggers_) trigger->trigger(event.irk, event.mac, verification);
   }
   // A newer no-IRK result or a capture whose event overflowed can differ from
   // the last queued event. Restore the matching latest snapshot after delivery.
-  const bool latest_already_published = !b.capture_events.empty() &&
-                                        b.capture_events.back().irk == b.irk_hex &&
-                                        b.capture_events.back().mac == b.irk_addr &&
-                                        b.capture_events.back().verification == b.irk_check;
+  const bool latest_already_published = displayed && displayed->irk == b.irk_hex &&
+                                        displayed->mac == b.irk_addr &&
+                                        displayed->verification == b.irk_check;
   if (b.irk_pub && !latest_already_published)
     publish_result_entities_(b.irk_hex, b.irk_addr, b.irk_check);
   // Publish last so Status observers can read the corresponding result values.

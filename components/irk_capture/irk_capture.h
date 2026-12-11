@@ -619,6 +619,7 @@ class IRKCaptureComponent : public Component {
     std::string irk;
     std::string mac;
     IrkCheck verification { IrkCheck::UNCHECKED };
+    bool update_entities { true };
   };
   static constexpr size_t CAPTURE_EVENT_CAPACITY = 32;
   std::vector<CaptureEvent> pending_capture_events_;
