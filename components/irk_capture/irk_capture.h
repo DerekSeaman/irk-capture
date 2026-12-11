@@ -495,6 +495,7 @@ class IRKCaptureComponent : public Component {
   uint32_t connection_generation_ { 0 };  // Monotonic ID for coalescing capture paths
   uint32_t cancelled_capture_generation_ { 0 };
   bool capture_stop_requested_ { false };
+  void invalidate_previous_captures_locked_();
   bool capture_cancelled_locked_(uint32_t generation) const {
     return generation != 0 && cancelled_capture_generation_ != 0 &&
            static_cast<int32_t>(generation - cancelled_capture_generation_) <= 0;

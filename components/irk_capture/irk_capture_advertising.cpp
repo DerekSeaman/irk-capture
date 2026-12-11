@@ -403,11 +403,16 @@ CaptureResult IRKCaptureComponent::begin_capture() {
 
 CaptureResult IRKCaptureComponent::arm_capture() {
   CaptureResult baseline;
+  uint16_t previous_handle;
   {
     MutexGuard lock(state_mutex_);
     baseline = capture_result_;
     // Only a connection made after this start counts for the wizard.
     baseline.connection_generation = connection_generation_;
+    // Enforce the browser's generation boundary before an older result can
+    // claim the label or turn off advertising. Never close a replacement link.
+    previous_handle = conn_handle_;
+    invalidate_previous_captures_locked_();
     // An earlier attempt's outcome, held so it stays visible for a few
     // seconds, would otherwise open this attempt with its "failed" or
     // "no_irk". The wizard tells the user to go back and retry, which is
@@ -416,7 +421,15 @@ CaptureResult IRKCaptureComponent::arm_capture() {
     status_result_hold_until_ = 0;
     set_advertising_intent_locked_(true);
   }
+  if (previous_handle != BLE_HS_CONN_HANDLE_NONE)
+    terminate_bounded_(previous_handle, baseline.connection_generation, "before wizard pairing");
   return baseline;
+}
+
+void IRKCaptureComponent::invalidate_previous_captures_locked_() {
+  cancelled_capture_generation_ = connection_generation_;
+  post_disc_timers_ = {};
+  late_enc_timers_ = {};
 }
 
 void IRKCaptureComponent::cancel_capture() {
@@ -430,9 +443,7 @@ void IRKCaptureComponent::cancel_capture() {
     generation = connection_generation_;
     // Disconnect fallback reads can still find a stored key. Invalidate those
     // results before the HTTP reply lets the browser save the next label.
-    cancelled_capture_generation_ = generation;
-    post_disc_timers_ = {};
-    late_enc_timers_ = {};
+    invalidate_previous_captures_locked_();
   }
   if (handle != BLE_HS_CONN_HANDLE_NONE)
     terminate_bounded_(handle, generation, "after wizard cancellation");
