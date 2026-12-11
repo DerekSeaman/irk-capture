@@ -606,6 +606,7 @@ void IRKCaptureComponent::publish_no_irk_(const ble_addr_t& peer_id, uint32_t co
         (origin == CaptureOrigin::BONDED && last_result_generation_ != 0))
       return;
     last_result_generation_ = connection_generation;
+    result_is_no_irk_ = true;
     pending_irk_hex_ = "Failed: IRK not used";
     pending_irk_addr_ = addr;
     pending_irk_check_ = IrkCheck::UNCHECKED;  // No key to check

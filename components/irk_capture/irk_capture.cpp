@@ -313,13 +313,14 @@ void IRKCaptureComponent::publish_irk_to_sensors(const std::string& irk_hex,
     }
     capture_status_ = CaptureStatus::CAPTURED;
     status_result_hold_until_ = deadline_after(now_ms(), TimingConfig::STATUS_RESULT_HOLD_MS);
-  } else if (capture_status_ == CaptureStatus::NO_IRK || last_result_generation_ == 0) {
+  } else if (result_is_no_irk_ || last_result_generation_ == 0) {
     capture_status_ = CaptureStatus::NONE;
     status_result_hold_until_ = 0;
   } else {
     return;
   }
   if (connection_generation != 0) last_result_generation_ = connection_generation;
+  result_is_no_irk_ = false;
   pending_irk_hex_ = irk_hex;
   pending_irk_addr_ = addr_str;
   pending_irk_check_ = check;

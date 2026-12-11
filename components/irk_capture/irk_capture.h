@@ -701,6 +701,8 @@ class IRKCaptureComponent : public Component {
   // and loop() drains them via flush_pending_publishes_().
   bool pending_adv_pub_ { false };
   bool pending_irk_pub_ { false };
+  // The sensor placeholder outlives the brief no_irk status and wizard resets.
+  bool result_is_no_irk_ { false };
   std::string pending_irk_hex_;
   std::string pending_irk_addr_;
   IrkCheck pending_irk_check_ { IrkCheck::UNCHECKED };
