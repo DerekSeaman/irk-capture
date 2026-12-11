@@ -248,6 +248,7 @@ struct PublishDecision {
 
 // The session values a status page shows, copied under a single lock.
 struct SessionState {
+  const char* status { nullptr };  // Static status name from the same snapshot as capture_result.
   // Left empty, with history_changed false, when the caller already holds
   // the history for history_version.
   std::string history_json { "[]" };

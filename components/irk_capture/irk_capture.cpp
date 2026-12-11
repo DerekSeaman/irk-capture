@@ -517,6 +517,7 @@ SessionState IRKCaptureComponent::get_session_state(uint32_t known_history_versi
   std::vector<IRKCacheEntry> cache_copy;
   {
     MutexGuard lock(state_mutex_);
+    state.status = status_value_locked_(now_ms());
     state.history_version = history_version_;
     // An unchanged history needs neither the copy under the lock nor the
     // formatting after it; the caller keeps the JSON it already has.

@@ -373,7 +373,12 @@ CaptureStart IRKWizardComponent::start_capture() {
     }
     // Outside the lock: the start can wait for the BLE lock. A stop that lands
     // now has set intent OFF, which start_advertising() checks first.
-    if (available) irk_capture_->start_advertising();
+    if (available) {
+      irk_capture_->start_advertising();
+      // A Ready acknowledgement must never expose the previous run's
+      // cached terminal status, even before the next sensor publication.
+      refresh_snapshot_();
+    }
     MutexGuard lock(snapshot_mutex_);
     // OFF or another start can arrive while the radio operation runs. Its
     // queued main-task command still owns the final intent and acknowledgement.
@@ -397,10 +402,13 @@ WizardSnapshot IRKWizardComponent::get_snapshot() {
 void IRKWizardComponent::refresh_snapshot_() {
   if (!irk_capture_) return;
   WizardSnapshot next;
-  next.status = status_sensor_ ? status_sensor_->state : "idle";
   // One lock on irk_capture's state for the whole snapshot. An unchanged
   // history comes back empty, so keep the one already shared.
   irk_capture::SessionState core = irk_capture_->get_session_state(history_version_);
+  if (core.status && !irk_capture_->is_failed())
+    next.status = core.status;
+  else
+    next.status = status_sensor_ ? status_sensor_->state : "idle";
   if (core.history_changed) {
     // Shared, not copied. With a long history this is by far the largest value
     // the wizard holds, and every status request used to copy it twice more.
