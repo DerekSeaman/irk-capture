@@ -638,36 +638,40 @@ void IRKCaptureComponent::notify_hr_if_due(uint32_t now) {
 }
 
 void IRKCaptureComponent::report_host_stall_(uint32_t now) {
-  // Main task only. Without this a host that never syncs leaves the device
-  // idle for ever, with nothing to say why.
   if (host_synced_) return;
+  bool report;
+  bool recover;
+  uint32_t generation;
   {
     MutexGuard lock(state_mutex_);
-    if (host_wait_since_ == 0 ||
-        elapsed_ms(now, host_wait_since_) <= TimingConfig::HOST_SYNC_TIMEOUT_MS)
-      return;
-    if (host_wait_log_time_ != 0 &&
-        elapsed_ms(now, host_wait_log_time_) < TimingConfig::HOST_SYNC_LOG_INTERVAL_MS)
-      return;
-    host_wait_log_time_ = deadline_after(now, 0);
+    const uint32_t waited = elapsed_ms(now, host_wait_since_);
+    if (host_wait_since_ == 0 || waited <= TimingConfig::HOST_SYNC_TIMEOUT_MS) return;
+    report = host_wait_log_time_ == 0 ||
+             elapsed_ms(now, host_wait_log_time_) >= TimingConfig::HOST_SYNC_LOG_INTERVAL_MS;
+    if (report) host_wait_log_time_ = deadline_after(now, 0);
+    // The reboot deadline runs from the start of the stall, independently
+    // of when we first logged it. Never discard a captured session.
+    recover = !host_reboot_pending_ && capture_events_ == 0 &&
+              waited >= TimingConfig::HOST_SYNC_REBOOT_MS;
+    if (recover) host_reboot_pending_ = true;
+    generation = host_generation_;
   }
-  ESP_LOGE(TAG,
-           "Bluetooth host has not synchronised for over %" PRIu32
-           " s; nothing can pair. The device restarts itself if this continues; if it "
-           "repeats, check the build's Bluetooth configuration.",
-           TimingConfig::HOST_SYNC_TIMEOUT_MS / 1000);
-
-  // One bounded recovery attempt. Only when nothing has been captured, so the
-  // reboot cannot discard a session.
-  bool nothing_to_lose;
-  {
-    MutexGuard lock(state_mutex_);
-    nothing_to_lose = capture_events_ == 0 && host_wait_since_ != 0 &&
-                      elapsed_ms(now, host_wait_since_) > TimingConfig::HOST_SYNC_REBOOT_MS;
+  if (report) {
+    ESP_LOGE(TAG,
+             "Bluetooth host has not synchronised for over %" PRIu32
+             " s; nothing can pair. Check the build's Bluetooth configuration.",
+             TimingConfig::HOST_SYNC_TIMEOUT_MS / 1000);
   }
-  if (nothing_to_lose) {
-    ESP_LOGE(TAG, "Bluetooth host still not synchronised; rebooting to recover");
-    request_reboot_();
+  if (recover) {
+    App.scheduler.set_timeout(this, 0, [this, generation]() {
+      {
+        MutexGuard lock(state_mutex_);
+        host_reboot_pending_ = false;
+        if (host_synced_ || host_generation_ != generation || capture_events_ != 0) return;
+      }
+      ESP_LOGE(TAG, "Bluetooth host still not synchronised; rebooting to recover");
+      App.safe_reboot();
+    });
   }
 }
 

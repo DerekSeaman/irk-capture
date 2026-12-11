@@ -524,6 +524,7 @@ class IRKCaptureComponent : public Component {
   // When the Bluetooth host began to be unsynced (boot or a host reset); 0 once
   // it syncs. Lets a host that never comes up be reported instead of ignored.
   uint32_t host_wait_since_ { 0 };
+  bool host_reboot_pending_ { false };
   uint32_t host_wait_log_time_ { 0 };  // Last stall report; 0 = not reported yet
   uint8_t advertising_start_attempts_ { 0 };
   uint32_t advertising_failure_log_time_ { 0 };
