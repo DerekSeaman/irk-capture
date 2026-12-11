@@ -341,7 +341,8 @@ void IRKCaptureComponent::retry_security_if_needed(uint32_t now) {
       {
         MutexGuard lock(state_mutex_);
         if (connected_ && conn_handle_ == conn_handle_copy &&
-            connection_generation_ == generation_copy && !enc_ready_) {
+            connection_generation_ == generation_copy && !enc_ready_ &&
+            !capture_cancelled_locked_(generation_copy)) {
           sec_retry_done_ = true;
           retry_current_connection = true;
         }

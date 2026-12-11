@@ -872,6 +872,13 @@ void IRKCaptureComponent::on_connect(uint16_t conn_handle) {
   }
 
   // Proactively initiate pairing; peer should show pairing dialog now
+  // Stop may have arrived while we looked up the existing bond.
+  {
+    MutexGuard lock(state_mutex_);
+    if (!connected_ || connection_generation_ != generation ||
+        capture_cancelled_locked_(generation))
+      return;
+  }
   int rc = ble_gap_security_initiate(conn_handle);
   if (rc == 0) {
     ESP_LOGD(TAG, "Security initiate: started");
