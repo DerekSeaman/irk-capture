@@ -618,11 +618,15 @@ void IRKCaptureComponent::publish_no_irk_(const ble_addr_t& peer_id, uint32_t co
       return;
     if (connected_) irk_gave_up_ = true;
     cancel_peer_timers_(peer_id, connection_generation);
-    // Never overwrite this connection's result or let a bonded reconnect
-    // replace an existing display (UNKNOWN still writes since bond state is unproved).
-    if (last_result_generation_ == connection_generation ||
-        (origin == CaptureOrigin::BONDED && last_result_generation_ != 0))
-      return;
+    if (last_result_generation_ == connection_generation) return;
+    // Apply the same cooldown to every conclusive read. A delayed fallback
+    // may find advertising already restarted, so ask loop() to pause it.
+    if (advertising_requested_) {
+      adv_restart_time_ = deadline_after(now_ms(), TimingConfig::ADV_SUPPRESS_RESTART_DELAY_MS);
+      if (advertising_) adv_hold_off_stop_ = adv_restart_time_;
+    }
+    // A bonded reconnect must not replace an existing display.
+    if (origin == CaptureOrigin::BONDED && last_result_generation_ != 0) return;
     last_result_generation_ = connection_generation;
     result_is_no_irk_ = true;
     pending_irk_hex_ = "Failed: IRK not used";
@@ -664,23 +668,8 @@ void IRKCaptureComponent::publish_no_irk_(const ble_addr_t& peer_id, uint32_t co
 
 void IRKCaptureComponent::close_after_no_irk_(uint16_t conn_handle, uint32_t connection_generation,
                                               const char* context) {
-  // No-IRK is terminal; leaving the link up would trigger a bogus 90s pairing
-  // timeout. Because the bond stays stored, hold adv off briefly to avoid a loop.
-  {
-    MutexGuard lock(state_mutex_);
-    // The store read ran unlocked. Never close a replacement connection that
-    // reused this handle, or a link this component is not tracking.
-    if (!connected_ || conn_handle_ != conn_handle || connection_generation == 0 ||
-        connection_generation_ != connection_generation)
-      return;
-    // A cancelled link's no-IRK result was dropped, and the advertising intent
-    // now belongs to a newer run, which must not wait out this link's
-    // cooldown. The disconnect below still coalesces with the one cancellation
-    // queued for this link.
-    if (advertising_requested_ && !capture_cancelled_locked_(connection_generation)) {
-      adv_restart_time_ = deadline_after(now_ms(), TimingConfig::ADV_SUPPRESS_RESTART_DELAY_MS);
-    }
-  }
+  // terminate_bounded_ rechecks the handle and generation, including when
+  // cancellation already queued a disconnect for this link.
   terminate_bounded_(conn_handle, connection_generation, context);
 }
 
