@@ -395,9 +395,11 @@ class IRKCaptureComponent : public Component {
   // same state transaction, then let the normal BLE start gates run. It is
   // arm_capture() followed by start_advertising().
   CaptureResult begin_capture();
-  // The state transaction alone: takes only state_mutex_ and makes no BLE
-  // call, so a caller may hold its own lock across it (the wizard holds
-  // snapshot_mutex_, giving the order snapshot_mutex_ -> state_mutex_).
+  // The state transaction alone: takes only state_mutex_ and makes no direct
+  // BLE call, so a caller may hold its own lock across it (the wizard holds
+  // snapshot_mutex_, giving the order snapshot_mutex_ -> state_mutex_). It
+  // cancels any connection already up and queues its disconnect with
+  // terminate_bounded_(), which only notifies the BLE worker task.
   // Follow it with start_advertising() once that lock is released.
   CaptureResult arm_capture();
   // Wizard cancellation can run on the HTTP task. BLE termination is queued
@@ -502,6 +504,8 @@ class IRKCaptureComponent : public Component {
            static_cast<int32_t>(generation - cancelled_capture_generation_) <= 0;
   }
   CaptureOrigin connection_origin_ { CaptureOrigin::UNKNOWN };
+  // The stored key that made this connection UNCLAIMED_BOND; read only then.
+  std::string unclaimed_key_;
 
   // Security/pairing state
   bool enc_ready_ { false };
@@ -612,6 +616,10 @@ class IRKCaptureComponent : public Component {
   // being deleted, so no fallback read may publish it. A failure from polling that
   // gave up is different: a late bond read is how that connection recovers.
   uint32_t enc_failed_generation_ { 0 };
+  // A connection whose outcome was conclusive but deliberately not displayed
+  // (a bonded no-IRK reconnect, an unprovable key). Its disconnect needs no
+  // fallback read, and a failed one must not report "failed".
+  uint32_t settled_generation_ { 0 };
   uint32_t capture_result_generation_ { 0 };  // Coalesces accepted successful results
   // Triggers are registered before setup and invoked only on the main task.
   std::vector<Trigger<std::string, std::string, std::string>*> capture_triggers_;
@@ -669,7 +677,6 @@ class IRKCaptureComponent : public Component {
   uint32_t untracked_terminate_retry_ms_ { 0 };
   bool untracked_termination_due_locked_(uint32_t now) const;
   const char* untracked_terminate_context_ { nullptr };  // String literal only
-  bool untracked_terminate_reboot_ { false };            // Reboot if it cannot be closed
 
   // Wizard-facing session state (see README). The entity pointers are set
   // once before setup(); the rest is protected by state_mutex_ unless noted.
@@ -739,24 +746,33 @@ class IRKCaptureComponent : public Component {
   };
   std::array<PeerTimer, PEER_TIMER_CAPACITY> post_disc_timers_ {};
   std::array<PeerTimer, PEER_TIMER_CAPACITY> late_enc_timers_ {};
+  // The timer run_peer_timer_() has taken from its queue and is still reading
+  // and publishing, outside state_mutex_. Zero due_ms when none.
+  PeerTimer peer_timer_in_flight_ {};
   // Caller holds state_mutex_. True while a fresh pairing or re-pair from an
-  // earlier connection still has a delayed read queued for this peer. Its bond
-  // is not yet in irk_cache_, but it is not a leftover either: a quick
-  // reconnect must leave it for that read rather than unpair it or fail.
-  bool capture_pending_locked_(const ble_addr_t& peer) const {
-    for (const auto* timers : { &post_disc_timers_, &late_enc_timers_ }) {
-      for (const auto& timer : *timers) {
-        if (timer.due_ms == 0 || timer.peer_id.type != peer.type ||
-            (timer.origin != CaptureOrigin::FRESH && timer.origin != CaptureOrigin::REPAIR) ||
-            capture_cancelled_locked_(timer.connection_generation))
-          continue;
-        bool same = true;
-        for (size_t i = 0; i < sizeof(peer.val); ++i)
-          same = same && timer.peer_id.val[i] == peer.val[i];
-        if (same) return true;
-      }
-    }
-    return false;
+  // earlier, uncancelled connection still has a delayed read queued or running
+  // for this peer. Its bond is not yet in irk_cache_, but it is not a leftover:
+  // a quick reconnect finishes that pairing rather than unpairing it or
+  // reporting a failure. *out (if given) receives the pending read, REPAIR
+  // preferred over FRESH so a re-pair keeps its provenance.
+  bool capture_pending_locked_(const ble_addr_t& peer, PeerTimer* out = nullptr) const {
+    const PeerTimer* found = nullptr;
+    auto consider = [&](const PeerTimer& timer) {
+      if (timer.due_ms == 0 || timer.peer_id.type != peer.type ||
+          (timer.origin != CaptureOrigin::FRESH && timer.origin != CaptureOrigin::REPAIR) ||
+          capture_cancelled_locked_(timer.connection_generation))
+        return;
+      for (size_t i = 0; i < sizeof(peer.val); ++i)
+        if (timer.peer_id.val[i] != peer.val[i]) return;
+      if (!found ||
+          (found->origin != CaptureOrigin::REPAIR && timer.origin == CaptureOrigin::REPAIR))
+        found = &timer;
+    };
+    for (const auto* timers : { &post_disc_timers_, &late_enc_timers_ })
+      for (const auto& timer : *timers) consider(timer);
+    consider(peer_timer_in_flight_);
+    if (found && out) *out = *found;
+    return found != nullptr;
   }
 
   // Both deadlines terminate the same connection and share one retry budget.
@@ -835,10 +851,9 @@ class IRKCaptureComponent : public Component {
   // Disconnects a link the component does not track, without waiting for
   // ble_op_mutex_: when it is busy, the worker callback retries. NimBLE host
   // task only.
-  void terminate_untracked_(uint16_t conn_handle, bool reboot_on_failure, const char* context);
+  void terminate_untracked_(uint16_t conn_handle, const char* context);
   void handle_untracked_termination_();  // NimBLE event task only
-  void finish_untracked_terminate_(uint16_t conn_handle, int rc, bool reboot_on_failure,
-                                   const char* context);
+  void finish_untracked_terminate_(uint16_t conn_handle, int rc, const char* context);
   // Shows Status "failed" for a pairing that ended without a result.
   void report_capture_failure_(uint32_t connection_generation);
   void report_capture_failure_locked_(uint32_t connection_generation);

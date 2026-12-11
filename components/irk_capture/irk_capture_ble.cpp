@@ -432,6 +432,7 @@ void IRKCaptureComponent::setup_ble() {
     g_irk_instance->untracked_terminate_handle_ = BLE_HS_CONN_HANDLE_NONE;
     g_irk_instance->adv_restart_time_ = 0;
     g_irk_instance->adv_hold_off_stop_ = 0;
+    g_irk_instance->adv_stop_retry_time_ = 0;
     // Cancel the request without relying on the old host event being serviced.
     // Leave its event object intact: a delayed wake-up checks current state.
     if (g_irk_instance->bond_clear_pending_) {

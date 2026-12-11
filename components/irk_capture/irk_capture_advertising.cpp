@@ -215,7 +215,8 @@ void IRKCaptureComponent::start_advertising(bool host_task) {
           advertising_start_attempts_ = 0;
           advertising_failure_log_time_ = 0;
           adv_restart_time_ = 0;
-          adv_hold_off_stop_ = 0;  // This start supersedes any hold-off.
+          adv_hold_off_stop_ = 0;    // This start supersedes any hold-off.
+          adv_stop_retry_time_ = 0;  // and any stop that was still being retried.
           pending_adv_pub_ = true;
         }
       }
@@ -305,6 +306,7 @@ bool IRKCaptureComponent::stop_advertising(bool host_task, uint32_t hold_off) {
         // was set means this stop would turn off advertising nobody holds off.
         if (hold_off != 0 && !hold_off_pending_locked_(hold_off)) {
           if (adv_hold_off_stop_ == hold_off) adv_hold_off_stop_ = 0;
+          if (advertising_requested_) adv_stop_retry_time_ = 0;
           return false;
         }
         host_generation = host_generation_;
@@ -426,6 +428,12 @@ CaptureResult IRKCaptureComponent::arm_capture() {
     capture_status_ = CaptureStatus::NONE;
     status_result_hold_until_ = 0;
     set_advertising_intent_locked_(true);
+    // Like a successful start, this run supersedes any hold-off and stop
+    // retry. While a link is still up, start_advertising() returns early, so
+    // clear them here or the old hold-off would delay this run's restart.
+    adv_restart_time_ = 0;
+    adv_hold_off_stop_ = 0;
+    adv_stop_retry_time_ = 0;
   }
   if (previous_handle != BLE_HS_CONN_HANDLE_NONE)
     terminate_bounded_(previous_handle, baseline.connection_generation, "before wizard pairing");

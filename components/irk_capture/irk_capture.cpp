@@ -213,6 +213,10 @@ void IRKCaptureComponent::loop() {
     // hold-off still stands; a newer start, OFF or reset drops it.
     if (adv_hold_off_stop_ != 0 && !hold_off_pending_locked_(adv_hold_off_stop_)) {
       adv_hold_off_stop_ = 0;
+      // With advertising wanted, nothing is left to retry. A stale deadline
+      // would otherwise gate a later stop once it falls behind the clock by
+      // more than half its period (about 24.8 days).
+      if (advertising_requested_) adv_stop_retry_time_ = 0;
     }
     // A failed restart may have left the old advertisement active. Its retry
     // must still run so start_advertising() can stop and replace that payload.
@@ -220,6 +224,7 @@ void IRKCaptureComponent::loop() {
         adv_restart_time_ != 0 && deadline_reached(now, adv_restart_time_)) {
       adv_restart_time_ = 0;
       adv_hold_off_stop_ = 0;  // The hold-off has run out; restart instead.
+      adv_stop_retry_time_ = 0;
       should_restart_adv = true;
     }
     hold_off_stop = adv_hold_off_stop_;
@@ -283,11 +288,12 @@ void IRKCaptureComponent::publish_irk_to_sensors(const std::string& irk_hex,
       ++pending_capture_event_drops_;
     }
   }
-  if (older) return;
-  // Commit automatic OFF with its accepted result. A new wizard begin can
-  // then snapshot that result and request ON without an older callback's
-  // logging tail switching the new attempt back off. loop() stops an idle
-  // radio; disconnect callbacks also honor this intent before restarting.
+  // Commit automatic OFF with its accepted result, including a genuine late
+  // capture that does not replace a newer display: the limit it reached and
+  // the log line saying advertising stops are both real. A new wizard begin
+  // cancels older connections first, so their callbacks never get here to
+  // switch the new attempt back off. loop() stops an idle radio; disconnect
+  // callbacks also honor this intent before restarting.
   if (stop_after_result) {
     if (advertising_requested_) {
       advertising_start_attempts_ = 0;
@@ -297,6 +303,7 @@ void IRKCaptureComponent::publish_irk_to_sensors(const std::string& irk_hex,
     adv_restart_time_ = 0;
     pending_adv_pub_ = true;
   }
+  if (older) return;
   // Stage status and IRK under the same ordering check. Only a genuine capture
   // replaces what is on display. A bonded reconnect of an earlier device may
   // restore its IRK over a no-IRK failure (or an empty sensor), but must never
@@ -574,6 +581,9 @@ const char* IRKCaptureComponent::status_value_locked_(uint32_t now) {
       elapsed_ms(now, host_wait_since_) > TimingConfig::HOST_SYNC_TIMEOUT_MS) {
     return "failed";
   }
+  // A cancelled link is only waiting to close. It is no longer the user's
+  // pairing, so do not tell them a key exchange is in progress.
+  if (connected_ && capture_cancelled_locked_(connection_generation_)) return "idle";
   if (connected_ && enc_ready_) {
     // irk_gave_up_ also covers polling timeouts; it is not evidence of a
     // no-IRK outcome. Completed reconnects/timeouts are simply waiting to close.

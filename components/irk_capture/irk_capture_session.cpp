@@ -247,7 +247,17 @@ void IRKCaptureComponent::run_peer_timer_(std::array<PeerTimer, PEER_TIMER_CAPAC
     if (it == timers.end()) return;
     due = *it;
     *it = {};
+    // The read and publish below run unlocked. Until they finish, a reconnect
+    // must still see this pairing as pending (capture_pending_locked_).
+    peer_timer_in_flight_ = due;
   }
+  struct InFlightTimer {
+    IRKCaptureComponent* self;
+    ~InFlightTimer() {
+      MutexGuard lock(self->state_mutex_);
+      self->peer_timer_in_flight_ = {};
+    }
+  } in_flight { this };
   if (addr_is_zero(due.peer_id)) {
     ESP_LOGD(TAG, "%s timer fired without a peer address (skipping)", context_tag);
     return;
@@ -302,7 +312,8 @@ void IRKCaptureComponent::run_peer_timer_(std::array<PeerTimer, PEER_TIMER_CAPAC
     MutexGuard lock(state_mutex_);
     if (connected_ || connection_generation_ != due.connection_generation ||
         capture_cancelled_locked_(due.connection_generation) ||
-        last_result_generation_ == due.connection_generation)
+        last_result_generation_ == due.connection_generation ||
+        settled_generation_ == due.connection_generation)
       return;
     for (const auto* queue : { &post_disc_timers_, &late_enc_timers_ }) {
       for (const auto& timer : *queue) {
@@ -626,7 +637,10 @@ void IRKCaptureComponent::publish_no_irk_(const ble_addr_t& peer_id, uint32_t co
       if (advertising_) adv_hold_off_stop_ = adv_restart_time_;
     }
     // A bonded reconnect must not replace an existing display.
-    if (origin == CaptureOrigin::BONDED && last_result_generation_ != 0) return;
+    if (origin == CaptureOrigin::BONDED && last_result_generation_ != 0) {
+      settled_generation_ = connection_generation;
+      return;
+    }
     last_result_generation_ = connection_generation;
     result_is_no_irk_ = true;
     pending_irk_hex_ = "Failed: IRK not used";
@@ -696,8 +710,7 @@ void IRKCaptureComponent::terminate_bounded_(uint16_t conn_handle, uint32_t gene
   notify_bond_clear_();
 }
 
-void IRKCaptureComponent::terminate_untracked_(uint16_t conn_handle, bool reboot_on_failure,
-                                               const char* context) {
+void IRKCaptureComponent::terminate_untracked_(uint16_t conn_handle, const char* context) {
   {
     MutexGuard lock(state_mutex_);
     untracked_terminate_handle_ = BLE_HS_CONN_HANDLE_NONE;
@@ -722,14 +735,13 @@ void IRKCaptureComponent::terminate_untracked_(uint16_t conn_handle, bool reboot
       MutexGuard lock(state_mutex_);
       untracked_terminate_handle_ = conn_handle;
       untracked_terminate_context_ = context;
-      untracked_terminate_reboot_ = reboot_on_failure;
     }
     ESP_LOGW(TAG, "Disconnect %s handle=%u deferred: BLE operation lock busy", context,
              conn_handle);
     notify_bond_clear_();
     return;
   }
-  finish_untracked_terminate_(conn_handle, rc, reboot_on_failure, context);
+  finish_untracked_terminate_(conn_handle, rc, context);
 }
 
 bool IRKCaptureComponent::untracked_termination_due_locked_(uint32_t now) const {
@@ -745,7 +757,6 @@ void IRKCaptureComponent::handle_untracked_termination_() {
   }
   uint16_t handle;
   const char* context;
-  bool reboot_on_failure;
   int rc;
   {
     // Still busy: loop() wakes the worker again.
@@ -755,7 +766,6 @@ void IRKCaptureComponent::handle_untracked_termination_() {
       MutexGuard lock(state_mutex_);
       handle = untracked_terminate_handle_;
       context = untracked_terminate_context_;
-      reboot_on_failure = untracked_terminate_reboot_;
       untracked_terminate_handle_ = BLE_HS_CONN_HANDLE_NONE;
       // The link went down and a tracked connection now has its handle. Host
       // callbacks run serially, so a new link is tracked before this runs.
@@ -765,19 +775,20 @@ void IRKCaptureComponent::handle_untracked_termination_() {
     if (ble_gap_conn_find(handle, &desc) != 0) return;  // Already down
     rc = ble_gap_terminate(handle, BLE_ERR_REM_USER_CONN_TERM);
   }
-  finish_untracked_terminate_(handle, rc, reboot_on_failure, context);
+  finish_untracked_terminate_(handle, rc, context);
 }
 
 void IRKCaptureComponent::finish_untracked_terminate_(uint16_t conn_handle, int rc,
-                                                      bool reboot_on_failure, const char* context) {
+                                                      const char* context) {
   if (rc == 0 || rc == BLE_HS_EALREADY) {
     ESP_LOGW(TAG, "Disconnecting %s handle=%u", context, conn_handle);
     return;
   }
   if (rc == BLE_HS_ENOTCONN) return;
-  if (!reboot_on_failure) {
-    // A failed CONNECT has no tracked session and thus no timeout watchdog.
-    // Recheck that it still owns a slot before retrying or escalating.
+  {
+    // Neither a failed CONNECT nor an extra connection has a tracked session,
+    // and thus no timeout watchdog. Recheck that the link still holds a slot,
+    // and that the host is not resetting, before retrying or rebooting.
     struct ble_gap_conn_desc desc {};
     if (ble_gap_conn_find(conn_handle, &desc) != 0) return;
     MutexGuard lock(state_mutex_);
@@ -786,7 +797,6 @@ void IRKCaptureComponent::finish_untracked_terminate_(uint16_t conn_handle, int 
         ++untracked_terminate_attempts_ < TimingConfig::TERMINATE_MAX_ATTEMPTS) {
       untracked_terminate_handle_ = conn_handle;
       untracked_terminate_context_ = context;
-      untracked_terminate_reboot_ = false;
       untracked_terminate_retry_ms_ = deadline_after(now_ms(), TimingConfig::TERMINATE_RETRY_MS);
       return;  // loop() wakes the worker when the retry becomes due.
     }
