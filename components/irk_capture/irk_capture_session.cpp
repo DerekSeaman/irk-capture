@@ -689,6 +689,12 @@ void IRKCaptureComponent::terminate_bounded_(uint16_t conn_handle, uint32_t gene
 
 void IRKCaptureComponent::terminate_untracked_(uint16_t conn_handle, bool reboot_on_failure,
                                                const char* context) {
+  {
+    MutexGuard lock(state_mutex_);
+    untracked_terminate_handle_ = BLE_HS_CONN_HANDLE_NONE;
+    untracked_terminate_attempts_ = 0;
+    untracked_terminate_retry_ms_ = 0;
+  }
   int rc = 0;
   bool acquired;
   {
@@ -698,6 +704,11 @@ void IRKCaptureComponent::terminate_untracked_(uint16_t conn_handle, bool reboot
     if (acquired) rc = ble_gap_terminate(conn_handle, BLE_ERR_REM_USER_CONN_TERM);
   }
   if (!acquired) {
+    if (!bond_clear_task_) {
+      ESP_LOGE(TAG, "No worker for deferred disconnect %s; rebooting", context);
+      request_reboot_();
+      return;
+    }
     {
       MutexGuard lock(state_mutex_);
       untracked_terminate_handle_ = conn_handle;
@@ -712,10 +723,16 @@ void IRKCaptureComponent::terminate_untracked_(uint16_t conn_handle, bool reboot
   finish_untracked_terminate_(conn_handle, rc, reboot_on_failure, context);
 }
 
+bool IRKCaptureComponent::untracked_termination_due_locked_(uint32_t now) const {
+  return untracked_terminate_handle_ != BLE_HS_CONN_HANDLE_NONE &&
+         (untracked_terminate_retry_ms_ == 0 ||
+          deadline_reached(now, untracked_terminate_retry_ms_));
+}
+
 void IRKCaptureComponent::handle_untracked_termination_() {
   {
     MutexGuard lock(state_mutex_);
-    if (untracked_terminate_handle_ == BLE_HS_CONN_HANDLE_NONE) return;
+    if (!untracked_termination_due_locked_(now_ms())) return;
   }
   uint16_t handle;
   const char* context;
@@ -746,13 +763,27 @@ void IRKCaptureComponent::finish_untracked_terminate_(uint16_t conn_handle, int 
                                                       bool reboot_on_failure, const char* context) {
   if (rc == 0 || rc == BLE_HS_EALREADY) {
     ESP_LOGW(TAG, "Disconnecting %s handle=%u", context, conn_handle);
-  } else if (reboot_on_failure) {
-    ESP_LOGE(TAG, "Failed to disconnect %s handle=%u rc=%d; rebooting", context, conn_handle, rc);
-    // Reboot from the main loop: this runs on the NimBLE host task.
-    request_reboot_();
-  } else {
-    ESP_LOGW(TAG, "Could not disconnect %s handle=%u rc=%d", context, conn_handle, rc);
+    return;
   }
+  if (rc == BLE_HS_ENOTCONN) return;
+  if (!reboot_on_failure) {
+    // A failed CONNECT has no tracked session and thus no timeout watchdog.
+    // Recheck that it still owns a slot before retrying or escalating.
+    struct ble_gap_conn_desc desc {};
+    if (ble_gap_conn_find(conn_handle, &desc) != 0) return;
+    MutexGuard lock(state_mutex_);
+    if (!host_synced_ || (connected_ && conn_handle_ == conn_handle)) return;
+    if (bond_clear_task_ && transient_terminate_error(rc) &&
+        ++untracked_terminate_attempts_ < TimingConfig::TERMINATE_MAX_ATTEMPTS) {
+      untracked_terminate_handle_ = conn_handle;
+      untracked_terminate_context_ = context;
+      untracked_terminate_reboot_ = false;
+      untracked_terminate_retry_ms_ = deadline_after(now_ms(), TimingConfig::TERMINATE_RETRY_MS);
+      return;  // loop() wakes the worker when the retry becomes due.
+    }
+  }
+  ESP_LOGE(TAG, "Failed to disconnect %s handle=%u rc=%d; rebooting", context, conn_handle, rc);
+  request_reboot_();
 }
 
 void IRKCaptureComponent::handle_pending_termination_() {

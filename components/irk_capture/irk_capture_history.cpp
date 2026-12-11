@@ -448,7 +448,7 @@ void IRKCaptureComponent::notify_bond_clear_() {
     const bool terminate_due = pending_terminate_handle_ != BLE_HS_CONN_HANDLE_NONE &&
                                (pending_terminate_retry_time_ == 0 ||
                                 deadline_reached(now_ms(), pending_terminate_retry_time_));
-    const bool untracked_due = untracked_terminate_handle_ != BLE_HS_CONN_HANDLE_NONE;
+    const bool untracked_due = untracked_termination_due_locked_(now_ms());
     if (!bond_clear_task_ || (!bond_clear_pending_ && !mac_rotation_cleanup_pending_ &&
                               !terminate_due && !untracked_due))
       return;

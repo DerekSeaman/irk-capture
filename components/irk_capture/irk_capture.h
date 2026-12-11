@@ -662,6 +662,9 @@ class IRKCaptureComponent : public Component {
   // that the host task could not close because ble_op_mutex_ was busy. With
   // one connection configured, a newer such link replaces an older one.
   uint16_t untracked_terminate_handle_ { BLE_HS_CONN_HANDLE_NONE };
+  uint8_t untracked_terminate_attempts_ { 0 };
+  uint32_t untracked_terminate_retry_ms_ { 0 };
+  bool untracked_termination_due_locked_(uint32_t now) const;
   const char* untracked_terminate_context_ { nullptr };  // String literal only
   bool untracked_terminate_reboot_ { false };            // Reboot if it cannot be closed
 
