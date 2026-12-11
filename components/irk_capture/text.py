@@ -46,7 +46,7 @@ CONFIG_SCHEMA = cv.Schema(
     {
         cv.GenerateID(CONF_IRK_CAPTURE_ID): cv.use_id(IRKCaptureComponent),
         cv.Optional(CONF_BLE_NAME): text.text_schema(IRKCaptureText),
-        # Label attached to the next device added to visible history (consumed once).
+        # Label consumed once by the next capture or deliberate re-pair.
         cv.Optional(CONF_NEXT_CAPTURE_LABEL): text.text_schema(
             IRKCaptureLabelText, entity_category="config"
         ),

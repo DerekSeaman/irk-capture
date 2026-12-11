@@ -33,7 +33,7 @@ switch:
 text:
   - platform: irk_capture
     irk_capture_id: irk
-    # Consumed by the next device added to visible history so keys can be told apart.
+    # Consumed once by the next capture or deliberate re-pair.
     next_capture_label:
       id: next_capture_label
       name: "Next Capture Label"

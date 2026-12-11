@@ -140,7 +140,7 @@ PublishDecision IRKCaptureComponent::record_observation_locked_(
 
       entry.last_published_ms = now;
       if (!entry.in_history) history.changed = true;  // Restored below.
-      restore_capture_history_(entry, decision);
+      entry.in_history = true;  // Background reconnects never claim a pending label.
       decision.reason = Reason::RECONNECT;
       decision.publish = true;
       return decision;
@@ -160,13 +160,9 @@ PublishDecision IRKCaptureComponent::record_observation_locked_(
   entry.addr_type = addr_type;
   entry.last_published_ms = now;
   entry.last_observed_generation = connection_generation;
-  entry.label = next_capture_label_;
+  restore_capture_history_(entry, decision);
   entry.verification = check;
   irk_cache_.push_back(std::move(entry));
-  if (!next_capture_label_.empty()) {
-    decision.label = next_capture_label_;
-    consume_capture_label_();  // Consume-once: next device starts unlabeled
-  }
   decision.reason = Reason::NEW_DEVICE;
   decision.cache_size = irk_cache_.size();
   decision.cache_limit = cache_limit;
@@ -176,12 +172,11 @@ PublishDecision IRKCaptureComponent::record_observation_locked_(
 
 void IRKCaptureComponent::restore_capture_history_(IRKCacheEntry& entry,
                                                    PublishDecision& out_decision) {
-  // A new publication can restore a forgotten history row, but duplicate
-  // extraction paths from the same connection must leave it hidden.
-  if (entry.in_history) return;
+  // A genuine re-pair can rename a visible entry. Preserve the existing
+  // name when the user did not supply a replacement.
   entry.in_history = true;
-  entry.label = next_capture_label_;
   if (!next_capture_label_.empty()) {
+    entry.label = next_capture_label_;
     out_decision.label = next_capture_label_;
     consume_capture_label_();
   }

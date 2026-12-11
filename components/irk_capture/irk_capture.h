@@ -678,7 +678,7 @@ class IRKCaptureComponent : public Component {
 
   // Auto-off advertising after a genuine capture (excludes bonded reconnects).
   bool stop_after_capture_ { false };
-  // Consumed by the next device added or restored to visible history.
+  // Consumed by the next genuine capture, including a re-pair.
   std::string next_capture_label_;
   // Caller holds state_mutex_. Clears the label and stages the same for its
   // entity, which would otherwise keep showing a label that is no longer armed.
