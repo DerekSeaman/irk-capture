@@ -290,6 +290,23 @@ void publish_and_log_irk(IRKCaptureComponent* self, const ble_addr_t& peer_id_ad
     // redundant. Cancel them before they can create log or counter noise.
     self->cancel_peer_timers_(peer_id_addr, connection_generation);
 
+    // If the original lookup and its retry both failed, a later stored
+    // key alone cannot prove a new pairing. Surface the ambiguity so the
+    // wizard can offer a retry. Never consume a label on this path.
+    if (!force_pairing_publish && self->cancelled_capture_generation_ != 0 &&
+        !self->accepted_key_locked_(peer_id_addr.type, addr_str, irk_hex)) {
+      if (self->connection_generation_ == connection_generation) {
+        self->irk_gave_up_ = true;
+        self->report_capture_failure_locked_(connection_generation);
+        if (self->advertising_requested_) {
+          self->adv_restart_time_ =
+              deadline_after(now_ms(), TimingConfig::ADV_SUPPRESS_RESTART_DELAY_MS);
+          if (self->advertising_) self->adv_hold_off_stop_ = self->adv_restart_time_;
+        }
+      }
+      return;
+    }
+
     decision = self->record_observation_locked_(
         irk_hex, addr_str, peer_id_addr.type, connection_generation, force_pairing_publish, check);
     should_publish = decision.publish;

@@ -195,7 +195,7 @@ class IRKCaptureLabelText : public text::Text {
 
 // Copy this provenance with each store read and fallback timer. A later
 // connection must not change whether an older result came from a re-pair.
-enum class CaptureOrigin : uint8_t { UNKNOWN, FRESH, BONDED, REPAIR };
+enum class CaptureOrigin : uint8_t { UNKNOWN, FRESH, BONDED, REPAIR, UNCLAIMED_BOND };
 
 // What a stored bond holds for a peer; see read_peer_irk_().
 enum class BondRead : uint8_t { NO_BOND, READ_ERROR, IRK, NO_IRK, INVALID_IRK };
@@ -564,6 +564,13 @@ class IRKCaptureComponent : public Component {
     IrkCheck verification { IrkCheck::UNCHECKED };
   };
   std::vector<IRKCacheEntry> irk_cache_;  // Deduplication cache
+  // An accepted bond can outlive its visible history row.
+  bool accepted_key_locked_(uint8_t type, const std::string& addr, const std::string& irk) const {
+    for (const auto& entry : irk_cache_) {
+      if (entry.addr_type == type && entry.mac_addr == addr && entry.irk_hex == irk) return true;
+    }
+    return false;
+  }
   // Caller holds state_mutex_. Every change the history shows (a row added,
   // removed, hidden or restored, or a field format_history_json_() writes) must
   // call this so get_session_state() rebuilds the history. Bookkeeping it does
@@ -806,6 +813,7 @@ class IRKCaptureComponent : public Component {
                                    const char* context);
   // Shows Status "failed" for a pairing that ended without a result.
   void report_capture_failure_(uint32_t connection_generation);
+  void report_capture_failure_locked_(uint32_t connection_generation);
   void report_host_stall_(uint32_t now);  // Main task only
   // Shows Status "failed" when setup() gives up. Main task, setup() only.
   void publish_setup_failure_();

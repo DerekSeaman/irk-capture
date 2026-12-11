@@ -865,6 +865,10 @@ void IRKCaptureComponent::handle_pending_termination_() {
 void IRKCaptureComponent::report_capture_failure_(uint32_t connection_generation) {
   // Surface failed pairings to Status/wizard for STATUS_RESULT_HOLD_MS.
   MutexGuard lock(state_mutex_);
+  report_capture_failure_locked_(connection_generation);
+}
+
+void IRKCaptureComponent::report_capture_failure_locked_(uint32_t connection_generation) {
   // Ignore links this component is not tracking, and never replace a result
   // this connection has already produced.
   if (connection_generation == 0 || connection_generation != connection_generation_ ||

@@ -431,6 +431,8 @@ void IRKCaptureComponent::cancel_capture() {
     // Disconnect fallback reads can still find a stored key. Invalidate those
     // results before the HTTP reply lets the browser save the next label.
     cancelled_capture_generation_ = generation;
+    post_disc_timers_ = {};
+    late_enc_timers_ = {};
   }
   if (handle != BLE_HS_CONN_HANDLE_NONE)
     terminate_bounded_(handle, generation, "after wizard cancellation");

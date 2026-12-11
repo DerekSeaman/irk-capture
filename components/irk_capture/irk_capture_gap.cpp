@@ -223,6 +223,7 @@ int handle_gap_disconnect(IRKCaptureComponent* self, struct ble_gap_event* ev) {
   const std::string peer_addr = addr_to_str(d.peer_id_addr);
   uint32_t connection_generation = 0;
   bool skip_fallback = false;
+  bool discard_bond = false;
   bool pairing_completed = false;
   CaptureOrigin origin = CaptureOrigin::UNKNOWN;
   uint32_t connected_since = 0;
@@ -233,20 +234,31 @@ int handle_gap_disconnect(IRKCaptureComponent* self, struct ble_gap_event* ev) {
       connected_since = self->pairing_start_time_;
       pairing_completed = self->enc_ready_;
       origin = self->connection_origin_;
+      // A cancellation may race key storage. Only remove the interrupted
+      // pairing's bond, never an accepted key from a background reconnect.
+      discard_bond = origin == CaptureOrigin::UNCLAIMED_BOND ||
+                     (self->capture_cancelled_locked_(connection_generation) &&
+                      self->last_result_generation_ != connection_generation &&
+                      (origin == CaptureOrigin::FRESH || origin == CaptureOrigin::REPAIR));
+      if (origin == CaptureOrigin::UNCLAIMED_BOND && self->advertising_requested_) {
+        self->adv_restart_time_ =
+            deadline_after(now_ms(), TimingConfig::ADV_SUPPRESS_RESTART_DELAY_MS);
+      }
       // Skip a read that cannot help: a cancelled link, one whose encryption
       // failed (its bond is stale or being deleted), and one that already
       // has a result, including no-IRK, which is conclusive.
       skip_fallback =
-          self->capture_cancelled_locked_(connection_generation) ||
+          discard_bond || self->capture_cancelled_locked_(connection_generation) ||
           (connection_generation != 0 && (self->enc_failed_generation_ == connection_generation ||
                                           self->last_result_generation_ == connection_generation));
       if (!skip_fallback) {
+        // An unencrypted reconnect proves nothing about an unseen stored key.
+        // Known peers still participate in reconnect-loop suppression.
+        skip_fallback = !pairing_completed && origin == CaptureOrigin::BONDED;
         for (const auto& entry : self->irk_cache_) {
-          if (entry.mac_addr == peer_addr && entry.addr_type == d.peer_id_addr.type &&
-              entry.last_observed_generation == connection_generation) {
-            skip_fallback = true;
-            break;
-          }
+          if (entry.mac_addr != peer_addr || entry.addr_type != d.peer_id_addr.type) continue;
+          skip_fallback = entry.last_observed_generation == connection_generation;
+          break;
         }
       }
     }
@@ -266,6 +278,14 @@ int handle_gap_disconnect(IRKCaptureComponent* self, struct ble_gap_event* ev) {
   if (!self->on_disconnect(d.conn_handle)) {
     ESP_LOGW(TAG, "Ignoring disconnect for non-active handle=%u", d.conn_handle);
     return 0;
+  }
+
+  // GAP has removed the link. Unpair on the host before restarting
+  // advertising, outside state_mutex_, including the resolving-list entry.
+  if (discard_bond && !addr_is_zero(d.peer_id_addr)) {
+    const int rc = ble_gap_unpair(&d.peer_id_addr);
+    if (rc != 0 && rc != BLE_HS_ENOENT)
+      ESP_LOGW(TAG, "Discarding interrupted pairing failed rc=%d; will retry on reconnect", rc);
   }
 
   // ENC_CHANGE normally captures first. Only use the disconnect store read as
@@ -344,6 +364,7 @@ int handle_gap_enc_change(IRKCaptureComponent* self, struct ble_gap_event* ev) {
       connected_since = self->pairing_start_time_;
       if (ev->enc_change.status == 0) {
         self->enc_ready_ = true;
+        if (origin == CaptureOrigin::UNCLAIMED_BOND) self->irk_gave_up_ = true;
         self->enc_time_ = now_ms();
         // Honor the polling interval before the first retry.
         self->irk_last_try_ms_ = self->enc_time_;
@@ -402,6 +423,10 @@ int handle_gap_enc_change(IRKCaptureComponent* self, struct ble_gap_event* ev) {
   };
 
   if (ev->enc_change.status == 0) {
+    if (origin == CaptureOrigin::UNCLAIMED_BOND) {
+      terminate_now_or_defer("after reconnect with an unclaimed bond");
+      return 0;
+    }
     ESP_LOGI(TAG, "Encryption established; attempting immediate IRK capture");
     // Immediate store read using identity address
     struct ble_gap_conn_desc d {};
@@ -622,8 +647,15 @@ int IRKCaptureComponent::gap_event_handler(struct ble_gap_event* ev, void* arg) 
 
 #ifdef BLE_GAP_EVENT_IDENTITY_RESOLVED
     case BLE_GAP_EVENT_IDENTITY_RESOLVED:
-      // NimBLE emits this when it stores the peer's identity address during key
-      // distribution. It does not mean an IRK resolved the over-the-air address.
+      // NimBLE emits this during fresh key distribution, before ENC_CHANGE.
+      // A restored link can also emit PARING_COMPLETE, so that event alone
+      // cannot settle a failed connect-time lookup.
+      {
+        MutexGuard lock(self->state_mutex_);
+        if (self->connected_ && self->conn_handle_ == ev->identity_resolved.conn_handle &&
+            self->connection_origin_ == CaptureOrigin::UNKNOWN)
+          self->connection_origin_ = CaptureOrigin::FRESH;
+      }
       ESP_LOGD(TAG, "Peer identity address received: handle=%u", ev->identity_resolved.conn_handle);
       return 0;
 #endif
@@ -717,10 +749,39 @@ int IRKCaptureComponent::gap_event_handler(struct ble_gap_event* ev, void* arg) 
 
 //======================== GAP helpers ========================
 
+// Read before initiating security. After key distribution an old bond
+// and a freshly written one look identical. If the keyed read fails
+// after a wizard boundary, try the bounded peer table by index.
+static int read_initial_bond(const ble_addr_t& peer, ble_store_value_sec& bond, bool retry) {
+  struct ble_store_key_sec key {};
+  key.peer_addr = peer;
+  int rc = ble_store_read_peer_sec(&key, &bond);
+  if (!retry || rc == 0 || rc == BLE_HS_ENOENT) return rc;
+
+  struct Lookup {
+    const ble_addr_t& peer;
+    ble_store_value_sec& bond;
+    bool found;
+  } lookup { peer, bond, false };
+  rc = ble_store_iterate(
+      BLE_STORE_OBJ_TYPE_PEER_SEC,
+      [](int, union ble_store_value* value, void* arg) {
+        auto& search = *static_cast<Lookup*>(arg);
+        if (!addr_equal(search.peer, value->sec.peer_addr)) return 0;
+        search.bond = value->sec;
+        search.found = true;
+        return 1;
+      },
+      &lookup);
+  if (rc != 0) return rc;
+  return lookup.found ? 0 : BLE_HS_ENOENT;
+}
+
 void IRKCaptureComponent::on_connect(uint16_t conn_handle) {
   bool was_advertising = false;
   bool reject_extra_connection = false;
   bool cancel_connection = false;
+  bool check_previous_bonds = false;
   uint16_t existing_handle = BLE_HS_CONN_HANDLE_NONE;
   uint32_t generation = 0;
   {
@@ -745,6 +806,7 @@ void IRKCaptureComponent::on_connect(uint16_t conn_handle) {
         // Retire the cancellation before it leaves the serial ordering window.
         cancelled_capture_generation_ = 0;
       }
+      check_previous_bonds = cancelled_capture_generation_ != 0;
       was_advertising = advertising_;
       advertising_ = false;
       pairing_start_time_ = now_ms();
@@ -790,10 +852,11 @@ void IRKCaptureComponent::on_connect(uint16_t conn_handle) {
   // publish the IRK rather than looking like a routine bonded reconnect.
   struct ble_gap_conn_desc desc {};
   if (ble_gap_conn_find(conn_handle, &desc) == 0) {
-    struct ble_store_key_sec key {};
     struct ble_store_value_sec bond {};
-    key.peer_addr = desc.peer_id_addr;
-    const int bond_rc = ble_store_read_peer_sec(&key, &bond);
+    const int bond_rc = read_initial_bond(desc.peer_id_addr, bond, check_previous_bonds);
+    const bool check_key = check_previous_bonds && bond_rc == 0 && bond.irk_present;
+    const auto addr = check_key ? addr_to_str(desc.peer_id_addr) : std::string {};
+    const auto irk = check_key ? to_hex_rev(bond.irk, sizeof(bond.irk)) : std::string {};
     MutexGuard lock(state_mutex_);
     if (connected_ && conn_handle_ == conn_handle && connection_generation_ == generation &&
         connection_origin_ != CaptureOrigin::REPAIR) {
@@ -801,6 +864,10 @@ void IRKCaptureComponent::on_connect(uint16_t conn_handle) {
       connection_origin_ = bond_rc == 0               ? CaptureOrigin::BONDED
                            : bond_rc == BLE_HS_ENOENT ? CaptureOrigin::FRESH
                                                       : CaptureOrigin::UNKNOWN;
+      // A bond can outlive a cancelled fallback timer or a failed unpair.
+      // Give REPEAT_PAIRING a chance to replace it before disconnecting.
+      if (check_key && !accepted_key_locked_(desc.peer_id_addr.type, addr, irk))
+        connection_origin_ = CaptureOrigin::UNCLAIMED_BOND;
     }
   }
 
