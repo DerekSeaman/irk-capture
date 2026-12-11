@@ -116,7 +116,7 @@ ol.pair li{margin-bottom:5px}
       name and choose <b>Forget This Device</b>. Apple tip: tap the &#9432; first. If it is not listed, nothing to do.</div>
     <div class="btnrow"><button class="danger" id="wizForgetBtn" onclick="wizForget()">Clear Pairings</button></div>
     <p class="help hide" id="forgetDone" role="status"></p>
-    <div class="btnrow"><button class="primary" onclick="wizStart()">Next: Start Pairing</button>
+    <div class="btnrow"><button class="primary" id="wizStartBtn" onclick="wizStart()">Next: Start Pairing</button>
       <button onclick="wizGo(2)">Back</button></div>
   </div>
 
@@ -533,6 +533,8 @@ function clearMessage(text,success,request){
     node.textContent=text; node.classList.remove('hide'); node.classList.toggle('ok',!!success);
   }
   el('wizForgetBtn').disabled=el('forgetBtn').disabled=!!pendingClear;
+  el('wizStartBtn').disabled=!!pendingClear;
+  el('wizStartBtn').textContent=pendingClear ? 'Waiting for pairing cleanup…' : 'Next: Start Pairing';
 }
 function clearOutcome(op){
   var request=pendingClear;
@@ -563,6 +565,7 @@ async function wizForget(source){
   }
 }
 async function wizStart(){
+  if(pendingClear) return;
   cancelCapture(true);
   // This run supersedes any stop still unconfirmed; one already queued runs first.
   pendingStop=null;
