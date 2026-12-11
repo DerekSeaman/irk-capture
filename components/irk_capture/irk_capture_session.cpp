@@ -295,6 +295,24 @@ void IRKCaptureComponent::run_peer_timer_(std::array<PeerTimer, PEER_TIMER_CAPAC
       terminate_bounded_(handle, due.connection_generation, "after late IRK capture");
     }
   }
+  if (!due.pairing_completed || read == BondRead::IRK || read == BondRead::NO_IRK) return;
+  // Only the final inconclusive read of a closed, encrypted link is a
+  // failure. While connected, polling still owns the give-up deadline.
+  {
+    MutexGuard lock(state_mutex_);
+    if (connected_ || connection_generation_ != due.connection_generation ||
+        capture_cancelled_locked_(due.connection_generation) ||
+        last_result_generation_ == due.connection_generation)
+      return;
+    for (const auto* queue : { &post_disc_timers_, &late_enc_timers_ }) {
+      for (const auto& timer : *queue) {
+        if (timer.due_ms != 0 && timer.connection_generation == due.connection_generation) return;
+      }
+    }
+  }
+  report_capture_failure_(due.connection_generation);
+  ESP_LOGW(TAG, "IRK not found after final disconnect check for %s",
+           addr_to_str(due.peer_id).c_str());
 }
 
 //======================== Loop helpers ========================
