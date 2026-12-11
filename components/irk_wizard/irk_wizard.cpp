@@ -304,7 +304,9 @@ void IRKWizardComponent::reboot() {
 }
 
 void IRKWizardComponent::set_advertising(bool on) {
-  if (!on) {
+  {
+    // A manual advertising command takes ownership from the wizard, even
+    // when it turns the radio back on after an unconfirmed stop.
     MutexGuard lock(snapshot_mutex_);
     if (capture_start_.state == CaptureStartState::PENDING ||
         capture_start_.state == CaptureStartState::READY)
@@ -325,6 +327,9 @@ bool IRKWizardComponent::stop_capture(uint32_t operation_id, uint32_t boot_id) {
     if (operation_id != 0 &&
         (capture_start_.operation_id != operation_id || capture_start_.boot_id != boot_id))
       return false;
+    // A lost acknowledgement can cause retries long after the panel or HA
+    // resumed advertising. Only an unnamed stop may cancel unowned work.
+    if (operation_id != 0 && capture_start_.state == CaptureStartState::CANCELLED) return true;
     // Cancel the run in the same lock scope as the check, named or not. The
     // deferred START checks and arms under this lock too, so it either armed
     // already, and cancel_capture() below undoes that, or it sees CANCELLED

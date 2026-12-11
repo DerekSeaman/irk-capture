@@ -668,6 +668,9 @@ el('wizLabel').addEventListener('input',function(){ wizLabelDirty=true; ++wizLab
 el('profile').addEventListener('change',function(){return changeProfile(el('profile').value)});
 el('wizProfile').addEventListener('change',function(){return changeProfile(el('wizProfile').value,true)});
 el('advBtn').addEventListener('click',function(){
+  // Explicit panel control supersedes any unconfirmed wizard stop, even
+  // one sent before the START response supplied an operation ID.
+  pendingStop=null;
   action('/api/advertising',{on: el('advBtn').dataset.on !== '1'});
 });
 el('freshIdBtn').addEventListener('click',function(){action('/api/fresh_identity',{})});
