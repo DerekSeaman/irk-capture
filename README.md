@@ -72,7 +72,7 @@ When your Apple or Android device pairs with the ESP32:
 
 - **ESP32 board** with Bluetooth and Wi-Fi support (any variant: ESP32, ESP32-C3, ESP32-C6, ESP32-S3, etc.)
 - **ESP-IDF framework**, 5.x or 6.x (required - this component does NOT support Arduino framework)
-- **ESPHome** 2026.9.0 or newer (the oldest version the build tests use) - Tested with 2026.11.1
+- **ESPHome** 2026.9.0 or newer (the oldest version the build tests use) - Tested with 2026.11.2
 - **Home Assistant** (optional, but recommended for using the captured IRK with Private BLE Device integration)
 - **ESPHome Device Builder** (optional, but makes managing ESPHome devices in Home Assistant easier)
 
@@ -230,7 +230,7 @@ After flashing and connecting to Home Assistant, the following entities will be 
 | **Wi-Fi Disconnects (since boot)** | Sensor | Number of Wi-Fi disconnections since boot (diagnostic) |
 | **Wi-Fi Signal** | Sensor | Wi-Fi signal strength in dBm (diagnostic) |
 
-**BLE Advertising switch.** This switch controls whether the ESP32 advertises so devices can find it. It's ON after every boot by default. By default, advertising turns off by itself after 10 different devices have been captured since boot. Turn the switch back on to capture more; devices you already captured reconnecting in the background don't turn it off again. While a device is connected, the ESP32 pauses advertising but the switch stays ON, and advertising resumes when the device disconnects.
+**BLE Advertising switch.** This switch controls whether the ESP32 advertises so devices can find it. It's ON after every boot by default. By default, advertising turns off by itself after 10 different devices have been captured since boot. Turn the switch back on to capture more; devices you already captured reconnecting in the background don't turn it off again. While a device is connected, the ESP32 pauses advertising but the switch stays ON. Advertising normally resumes when the device disconnects, or about five seconds later after repeated reconnects, some failed pairings, or a pairing that gives no IRK.
 
 If advertising fails to start, the ESP32 keeps retrying on its own, quickly at first and then once a minute, for as long as the switch is ON. It doesn't reboot or lose your captures while it does. Turning the switch off stops the retries, and turning it back on tries again right away.
 
@@ -266,7 +266,7 @@ It also restarts when you change the **BLE Profile**, press **Restart Device**, 
 
 ## Optional: Home Assistant Events and MQTT Publishing
 
-Each capture fires an `esphome.irk_captured` event in Home Assistant. You can use it to trigger automations, such as a notification or publishing new IRKs to MQTT for other systems. The event fires once per new capture or deliberate re-pair, never for background reconnects, and includes:
+Each capture fires an `esphome.irk_captured` event in Home Assistant. You can use it to trigger automations, such as a notification or publishing new IRKs to MQTT for other systems. The event fires once for each new device, changed key or deliberate re-pair, never for background reconnects. Use the values in the event rather than the sensors: a capture that finishes late still sends its event, but the sensors may already show a newer device. The event includes:
 
 | Field | Description |
 | :--- | :--- |
@@ -329,7 +329,7 @@ If the event appears but no MQTT message does, open the automation's **Traces** 
 
 ## Home Assistant Notifications
 
-To get a Home Assistant notification each time an IRK is captured, use the `esphome.irk_captured` event. It fires once per capture, with the IRK and the device's BLE MAC, and never for reconnects or restarts. First allow the event, as described in [Enable the event](#enable-the-event). Then go to **Settings → Automations & scenes → Create automation → ⋮ → Edit in YAML**, replace the contents with the automation below, and select **Save**. Use the copy button at the top right of the code block.
+To get a Home Assistant notification each time an IRK is captured, use the `esphome.irk_captured` event. It fires once for each new device, changed key or deliberate re-pair, with the IRK and the device's BLE MAC, and never for background reconnects or restarts. First allow the event, as described in [Enable the event](#enable-the-event). Then go to **Settings → Automations & scenes → Create automation → ⋮ → Edit in YAML**, replace the contents with the automation below, and select **Save**. Use the copy button at the top right of the code block.
 
 ```yaml
 alias: IRK Captured Notification
@@ -382,9 +382,9 @@ The UI offers two workflows:
   clear any old pairing, pair using the displayed Bluetooth name and device-specific instructions,
   then copy the IRK for Home Assistant's **Private BLE Device** integration.
 
-The package also adds the **Stop Advertising After Capture** entity. This will stop the BLE advertising after the capture is complete.
+The package also adds the **Stop Advertising After Capture** entity. When it's ON, advertising turns off after each new capture or deliberate re-pair. It's OFF by default and keeps its setting after a reboot.
 
-**Clear Pairings** clears the session history and reports when stored pairings have actually been removed. If a device is connected or Bluetooth is busy, follow the displayed retry instructions; clearing the history alone does not mean the pairings were removed.
+**Clear Pairings** clears the session history and reports when stored pairings have actually been removed. The wizard waits for that result before it lets you start pairing. If a device is connected or Bluetooth is busy, follow the displayed retry instructions; clearing the history alone does not mean the pairings were removed. It doesn't reset the capture limit or clear the last IRK from the sensors.
 
 When pairing, look for the Bluetooth name shown in the wizard. It shows the name the ESP32 is currently advertising. The Keyboard profile starts as **Logitech K380**. Renaming the device uses your chosen name, while **Refresh BLE Identity** generates a name such as `IRK HR 7F3A` (Heart Sensor) or `IRK KB 7F3A` (Keyboard). These changes last until the next reboot.
 
