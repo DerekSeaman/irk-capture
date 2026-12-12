@@ -229,6 +229,10 @@ int handle_gap_disconnect(IRKCaptureComponent* self, struct ble_gap_event* ev) {
   uint32_t connected_since = 0;
   {
     MutexGuard lock(self->state_mutex_);
+    // An untracked link that has closed needs no retry or close deadline, and
+    // a later link may reuse its handle.
+    if (self->untracked_terminate_handle_ == d.conn_handle)
+      self->untracked_terminate_handle_ = BLE_HS_CONN_HANDLE_NONE;
     if (self->connected_ && self->conn_handle_ == d.conn_handle) {
       connection_generation = self->connection_generation_;
       connected_since = self->pairing_start_time_;
@@ -739,8 +743,8 @@ int IRKCaptureComponent::gap_event_handler(struct ble_gap_event* ev, void* arg) 
 #ifdef BLE_GAP_EVENT_TERM_FAILURE
     case BLE_GAP_EVENT_TERM_FAILURE:
       // A disconnect the controller accepted did not complete, so the link is
-      // still up. Connection state is left alone; the connection timeout keeps
-      // retrying the disconnect and reboots if it never succeeds.
+      // still up. Connection state is left alone. The connection timeout, or
+      // the close deadline of an untracked link, reboots if it never closes.
       ESP_LOGW(TAG, "Disconnect failed: handle=%u status=%d (0x%X)", ev->term_failure.conn_handle,
                ev->term_failure.status, ev->term_failure.status);
       return 0;

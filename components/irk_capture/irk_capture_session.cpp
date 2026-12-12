@@ -724,6 +724,7 @@ void IRKCaptureComponent::terminate_untracked_(uint16_t conn_handle, const char*
     untracked_terminate_handle_ = BLE_HS_CONN_HANDLE_NONE;
     untracked_terminate_attempts_ = 0;
     untracked_terminate_retry_ms_ = 0;
+    untracked_terminate_accepted_ = false;
   }
   int rc = 0;
   bool acquired;
@@ -765,7 +766,8 @@ void IRKCaptureComponent::handle_untracked_termination_() {
   }
   uint16_t handle;
   const char* context;
-  int rc;
+  bool accepted;
+  int rc = 0;
   {
     // Still busy: loop() wakes the worker again.
     BleOpGuard ble_lock(ble_op_mutex_, 0);
@@ -774,6 +776,7 @@ void IRKCaptureComponent::handle_untracked_termination_() {
       MutexGuard lock(state_mutex_);
       handle = untracked_terminate_handle_;
       context = untracked_terminate_context_;
+      accepted = untracked_terminate_accepted_;
       untracked_terminate_handle_ = BLE_HS_CONN_HANDLE_NONE;
       // The link went down and a tracked connection now has its handle. Host
       // callbacks run serially, so a new link is tracked before this runs.
@@ -781,7 +784,14 @@ void IRKCaptureComponent::handle_untracked_termination_() {
     }
     struct ble_gap_conn_desc desc {};
     if (ble_gap_conn_find(handle, &desc) != 0) return;  // Already down
-    rc = ble_gap_terminate(handle, BLE_ERR_REM_USER_CONN_TERM);
+    if (!accepted) rc = ble_gap_terminate(handle, BLE_ERR_REM_USER_CONN_TERM);
+  }
+  if (accepted) {
+    // NimBLE keeps the link marked as terminating after a failed disconnect and
+    // answers every later attempt with EALREADY, so only a restart frees it.
+    ESP_LOGE(TAG, "Disconnect %s handle=%u never completed; rebooting", context, handle);
+    request_reboot_();
+    return;
   }
   finish_untracked_terminate_(handle, rc, context);
 }
@@ -789,6 +799,15 @@ void IRKCaptureComponent::handle_untracked_termination_() {
 void IRKCaptureComponent::finish_untracked_terminate_(uint16_t conn_handle, int rc,
                                                       const char* context) {
   if (rc == 0 || rc == BLE_HS_EALREADY) {
+    {
+      // Nothing else watches this link. Its disconnect event retires this.
+      MutexGuard lock(state_mutex_);
+      untracked_terminate_handle_ = conn_handle;
+      untracked_terminate_context_ = context;
+      untracked_terminate_retry_ms_ =
+          deadline_after(now_ms(), TimingConfig::UNTRACKED_CLOSE_TIMEOUT_MS);
+      untracked_terminate_accepted_ = true;
+    }
     ESP_LOGW(TAG, "Disconnecting %s handle=%u", context, conn_handle);
     return;
   }

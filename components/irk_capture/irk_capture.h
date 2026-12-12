@@ -674,11 +674,13 @@ class IRKCaptureComponent : public Component {
   uint32_t pending_terminate_retry_time_ { 0 };  // Earliest retry after a transient failure
   bool pending_terminate_busy_logged_ { false };
   // A link nothing tracks (a failed CONNECT left up, or a second connection)
-  // that the host task could not close because ble_op_mutex_ was busy. With
+  // that the host task could not close because ble_op_mutex_ was busy, or whose
+  // accepted disconnect has not finished (untracked_terminate_accepted_). With
   // one connection configured, a newer such link replaces an older one.
   uint16_t untracked_terminate_handle_ { BLE_HS_CONN_HANDLE_NONE };
   uint8_t untracked_terminate_attempts_ { 0 };
-  uint32_t untracked_terminate_retry_ms_ { 0 };
+  uint32_t untracked_terminate_retry_ms_ { 0 };  // Next attempt, or the close deadline
+  bool untracked_terminate_accepted_ { false };
   bool untracked_termination_due_locked_(uint32_t now) const;
   const char* untracked_terminate_context_ { nullptr };  // String literal only
 
