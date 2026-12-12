@@ -181,7 +181,8 @@ class IRKCaptureStopAfterCaptureSwitch : public switch_::Switch {
   IRKCaptureComponent* parent_ { nullptr };
 };
 
-// Text input: consume-once label for the next device added or restored to visible history.
+// Text input: consume-once label for the next device added or restored to visible
+// history, or the next visible one deliberately paired again or whose key changed.
 class IRKCaptureLabelText : public text::Text {
  public:
   void set_parent(IRKCaptureComponent* parent) {
@@ -195,7 +196,7 @@ class IRKCaptureLabelText : public text::Text {
 
 // Copy this provenance with each store read and fallback timer. A later
 // connection must not change whether an older result came from a re-pair.
-enum class CaptureOrigin : uint8_t { UNKNOWN, FRESH, BONDED, REPAIR };
+enum class CaptureOrigin : uint8_t { UNKNOWN, FRESH, BONDED, REPAIR, UNCLAIMED_BOND };
 
 // What a stored bond holds for a peer; see read_peer_irk_().
 enum class BondRead : uint8_t { NO_BOND, READ_ERROR, IRK, NO_IRK, INVALID_IRK };
@@ -248,6 +249,7 @@ struct PublishDecision {
 
 // The session values a status page shows, copied under a single lock.
 struct SessionState {
+  const char* status { nullptr };  // Static status name from the same snapshot as capture_result.
   // Left empty, with history_changed false, when the caller already holds
   // the history for history_version.
   std::string history_json { "[]" };
@@ -394,9 +396,11 @@ class IRKCaptureComponent : public Component {
   // same state transaction, then let the normal BLE start gates run. It is
   // arm_capture() followed by start_advertising().
   CaptureResult begin_capture();
-  // The state transaction alone: takes only state_mutex_ and makes no BLE
-  // call, so a caller may hold its own lock across it (the wizard holds
-  // snapshot_mutex_, giving the order snapshot_mutex_ -> state_mutex_).
+  // The state transaction alone: takes only state_mutex_ and makes no direct
+  // BLE call, so a caller may hold its own lock across it (the wizard holds
+  // snapshot_mutex_, giving the order snapshot_mutex_ -> state_mutex_). It
+  // cancels any connection already up and queues its disconnect with
+  // terminate_bounded_(), which only notifies the BLE worker task.
   // Follow it with start_advertising() once that lock is released.
   CaptureResult arm_capture();
   // Wizard cancellation can run on the HTTP task. BLE termination is queued
@@ -417,10 +421,6 @@ class IRKCaptureComponent : public Component {
   // GAP event handler (static trampoline)
   static int gap_event_handler(struct ble_gap_event* event, void* arg);
 
-  // Sensor publishing helper
-  void publish_irk_to_sensors(const std::string& irk_hex, const std::string& addr_str,
-                              uint32_t connection_generation = 0, bool capture_event = false,
-                              bool stop_after_result = false, IrkCheck check = IrkCheck::UNCHECKED);
   void publish_effective_mac();
 
   // Wizard-facing runtime controls and session snapshots.
@@ -432,9 +432,10 @@ class IRKCaptureComponent : public Component {
   // the same limit.
   static constexpr size_t CAPTURE_LABEL_MAX_LEN = 24;
   // Sanitizes, trims, stores, and returns the label for the next device added
-  // or restored to visible history (consumed once). Keeps [A-Za-z0-9 _-'] up
-  // to CAPTURE_LABEL_MAX_LEN chars; "" clears it; unusable/space-only text is
-  // rejected and the current label kept.
+  // or restored to visible history (consumed once). A visible device paired
+  // again, or whose key changed, takes it too, replacing its old label. Keeps
+  // [A-Za-z0-9 _-'] up to CAPTURE_LABEL_MAX_LEN chars; "" clears it;
+  // unusable/space-only text is rejected and the current label kept.
   LabelUpdateResult set_next_capture_label(const std::string& value);
   // Clears visible history, retaining deduplication/capture accounting. The
   // NimBLE task clears stored bonds only when no peer is connected.
@@ -495,11 +496,22 @@ class IRKCaptureComponent : public Component {
   uint32_t connection_generation_ { 0 };  // Monotonic ID for coalescing capture paths
   uint32_t cancelled_capture_generation_ { 0 };
   bool capture_stop_requested_ { false };
+  void invalidate_previous_captures_locked_();
   bool capture_cancelled_locked_(uint32_t generation) const {
     return generation != 0 && cancelled_capture_generation_ != 0 &&
            static_cast<int32_t>(generation - cancelled_capture_generation_) <= 0;
   }
+  // The last connection whose pairing Clear Pairings discarded. A read of its
+  // bond that was queued or running at the time must not bring a row back or
+  // report an outcome.
+  uint32_t history_cleared_generation_ { 0 };
+  bool capture_predates_clear_locked_(uint32_t generation) const {
+    return generation != 0 && history_cleared_generation_ != 0 &&
+           static_cast<int32_t>(generation - history_cleared_generation_) <= 0;
+  }
   CaptureOrigin connection_origin_ { CaptureOrigin::UNKNOWN };
+  // The stored key that made this connection UNCLAIMED_BOND; read only then.
+  std::string unclaimed_key_;
 
   // Security/pairing state
   bool enc_ready_ { false };
@@ -523,6 +535,7 @@ class IRKCaptureComponent : public Component {
   // When the Bluetooth host began to be unsynced (boot or a host reset); 0 once
   // it syncs. Lets a host that never comes up be reported instead of ignored.
   uint32_t host_wait_since_ { 0 };
+  bool host_reboot_pending_ { false };
   uint32_t host_wait_log_time_ { 0 };  // Last stall report; 0 = not reported yet
   uint8_t advertising_start_attempts_ { 0 };
   uint32_t advertising_failure_log_time_ { 0 };
@@ -564,6 +577,13 @@ class IRKCaptureComponent : public Component {
     IrkCheck verification { IrkCheck::UNCHECKED };
   };
   std::vector<IRKCacheEntry> irk_cache_;  // Deduplication cache
+  // An accepted bond can outlive its visible history row.
+  bool accepted_key_locked_(uint8_t type, const std::string& addr, const std::string& irk) const {
+    for (const auto& entry : irk_cache_) {
+      if (entry.addr_type == type && entry.mac_addr == addr && entry.irk_hex == irk) return true;
+    }
+    return false;
+  }
   // Caller holds state_mutex_. Every change the history shows (a row added,
   // removed, hidden or restored, or a field format_history_json_() writes) must
   // call this so get_session_state() rebuilds the history. Bookkeeping it does
@@ -580,7 +600,8 @@ class IRKCaptureComponent : public Component {
   // well above the default capture limit on purpose: advertising can be turned
   // back on after the limit is reached, and devices captured then must not
   // push earlier ones out of the history. An evicted device that returns is
-  // treated as new. Unlimited mode (max_captures 0) uses the floor.
+  // treated as new. Unlimited mode (max_captures 0) uses the floor, and
+  // __init__.py parses this declaration for the warning it shows then.
   static constexpr size_t MIN_CACHE_ENTRIES = 32;
   size_t cache_limit_() const {
     return max_captures_ > MIN_CACHE_ENTRIES ? max_captures_ : MIN_CACHE_ENTRIES;
@@ -602,6 +623,10 @@ class IRKCaptureComponent : public Component {
   // being deleted, so no fallback read may publish it. A failure from polling that
   // gave up is different: a late bond read is how that connection recovers.
   uint32_t enc_failed_generation_ { 0 };
+  // A connection whose outcome was conclusive but deliberately not displayed
+  // (a bonded no-IRK reconnect, an unprovable key). Its disconnect needs no
+  // fallback read, and a failed one must not report "failed".
+  uint32_t settled_generation_ { 0 };
   uint32_t capture_result_generation_ { 0 };  // Coalesces accepted successful results
   // Triggers are registered before setup and invoked only on the main task.
   std::vector<Trigger<std::string, std::string, std::string>*> capture_triggers_;
@@ -611,6 +636,7 @@ class IRKCaptureComponent : public Component {
     std::string irk;
     std::string mac;
     IrkCheck verification { IrkCheck::UNCHECKED };
+    bool update_entities { true };
   };
   static constexpr size_t CAPTURE_EVENT_CAPACITY = 32;
   std::vector<CaptureEvent> pending_capture_events_;
@@ -651,11 +677,15 @@ class IRKCaptureComponent : public Component {
   uint32_t pending_terminate_retry_time_ { 0 };  // Earliest retry after a transient failure
   bool pending_terminate_busy_logged_ { false };
   // A link nothing tracks (a failed CONNECT left up, or a second connection)
-  // that the host task could not close because ble_op_mutex_ was busy. With
+  // that the host task could not close because ble_op_mutex_ was busy, or whose
+  // accepted disconnect has not finished (untracked_terminate_accepted_). With
   // one connection configured, a newer such link replaces an older one.
   uint16_t untracked_terminate_handle_ { BLE_HS_CONN_HANDLE_NONE };
+  uint8_t untracked_terminate_attempts_ { 0 };
+  uint32_t untracked_terminate_retry_ms_ { 0 };  // Next attempt, or the close deadline
+  bool untracked_terminate_accepted_ { false };
+  bool untracked_termination_due_locked_(uint32_t now) const;
   const char* untracked_terminate_context_ { nullptr };  // String literal only
-  bool untracked_terminate_reboot_ { false };            // Reboot if it cannot be closed
 
   // Wizard-facing session state (see README). The entity pointers are set
   // once before setup(); the rest is protected by state_mutex_ unless noted.
@@ -666,7 +696,7 @@ class IRKCaptureComponent : public Component {
 
   // Auto-off advertising after a genuine capture (excludes bonded reconnects).
   bool stop_after_capture_ { false };
-  // Consumed by the next device added or restored to visible history.
+  // Consumed by the next genuine capture, including a re-pair.
   std::string next_capture_label_;
   // Caller holds state_mutex_. Clears the label and stages the same for its
   // entity, which would otherwise keep showing a label that is no longer armed.
@@ -689,6 +719,8 @@ class IRKCaptureComponent : public Component {
   // and loop() drains them via flush_pending_publishes_().
   bool pending_adv_pub_ { false };
   bool pending_irk_pub_ { false };
+  // The sensor placeholder outlives the brief no_irk status and wizard resets.
+  bool result_is_no_irk_ { false };
   std::string pending_irk_hex_;
   std::string pending_irk_addr_;
   IrkCheck pending_irk_check_ { IrkCheck::UNCHECKED };
@@ -723,6 +755,36 @@ class IRKCaptureComponent : public Component {
   };
   std::array<PeerTimer, PEER_TIMER_CAPACITY> post_disc_timers_ {};
   std::array<PeerTimer, PEER_TIMER_CAPACITY> late_enc_timers_ {};
+  // The timer run_peer_timer_() has taken from its queue and is still reading
+  // and publishing, outside state_mutex_. Zero due_ms when none.
+  PeerTimer peer_timer_in_flight_ {};
+  // Caller holds state_mutex_. True while a fresh pairing or re-pair from an
+  // earlier connection, neither cancelled nor discarded by Clear Pairings,
+  // still has a delayed read queued or running for this peer. Its bond is not
+  // yet in irk_cache_, but it is not a leftover: a quick reconnect finishes
+  // that pairing rather than unpairing it or reporting a failure. *out (if
+  // given) receives the pending read, REPAIR preferred over FRESH so a re-pair
+  // keeps its provenance.
+  bool capture_pending_locked_(const ble_addr_t& peer, PeerTimer* out = nullptr) const {
+    const PeerTimer* found = nullptr;
+    auto consider = [&](const PeerTimer& timer) {
+      if (timer.due_ms == 0 || timer.peer_id.type != peer.type ||
+          (timer.origin != CaptureOrigin::FRESH && timer.origin != CaptureOrigin::REPAIR) ||
+          capture_cancelled_locked_(timer.connection_generation) ||
+          capture_predates_clear_locked_(timer.connection_generation))
+        return;
+      for (size_t i = 0; i < sizeof(peer.val); ++i)
+        if (timer.peer_id.val[i] != peer.val[i]) return;
+      if (!found ||
+          (found->origin != CaptureOrigin::REPAIR && timer.origin == CaptureOrigin::REPAIR))
+        found = &timer;
+    };
+    for (const auto* timers : { &post_disc_timers_, &late_enc_timers_ })
+      for (const auto& timer : *timers) consider(timer);
+    consider(peer_timer_in_flight_);
+    if (found && out) *out = *found;
+    return found != nullptr;
+  }
 
   // Both deadlines terminate the same connection and share one retry budget.
   // Once started, recovery continues until disconnect or host reset, even if
@@ -800,12 +862,12 @@ class IRKCaptureComponent : public Component {
   // Disconnects a link the component does not track, without waiting for
   // ble_op_mutex_: when it is busy, the worker callback retries. NimBLE host
   // task only.
-  void terminate_untracked_(uint16_t conn_handle, bool reboot_on_failure, const char* context);
+  void terminate_untracked_(uint16_t conn_handle, const char* context);
   void handle_untracked_termination_();  // NimBLE event task only
-  void finish_untracked_terminate_(uint16_t conn_handle, int rc, bool reboot_on_failure,
-                                   const char* context);
+  void finish_untracked_terminate_(uint16_t conn_handle, int rc, const char* context);
   // Shows Status "failed" for a pairing that ended without a result.
   void report_capture_failure_(uint32_t connection_generation);
+  void report_capture_failure_locked_(uint32_t connection_generation);
   void report_host_stall_(uint32_t now);  // Main task only
   // Shows Status "failed" when setup() gives up. Main task, setup() only.
   void publish_setup_failure_();
@@ -815,9 +877,17 @@ class IRKCaptureComponent : public Component {
                                              uint8_t addr_type, uint32_t connection_generation,
                                              bool force_pairing_publish,
                                              IrkCheck check = IrkCheck::UNCHECKED);
+  // Caller holds state_mutex_, has checked that the connection is not cancelled,
+  // and keeps the lock from record_observation_locked_(). Stages the result,
+  // its event and any automatic OFF for the main task.
+  void stage_irk_result_locked_(const std::string& irk_hex, const std::string& addr_str,
+                                uint32_t connection_generation, bool capture_event,
+                                bool stop_after_result, IrkCheck check);
   // Caller holds state_mutex_.
   void restore_capture_history_(IRKCacheEntry& entry, PublishDecision& out_decision);
   static std::string format_history_json_(const std::vector<IRKCacheEntry>& cache);
+  // Caller holds state_mutex_. Hides every row and discards earlier pairings.
+  void clear_history_locked_();
   void notify_bond_clear_();    // Nonblocking maintenance worker wake-up
   void queue_bond_clear_();     // Worker task only
   void handle_forget_bonds_();  // NimBLE event-queue callback only

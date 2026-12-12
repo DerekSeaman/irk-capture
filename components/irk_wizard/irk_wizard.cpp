@@ -2,6 +2,7 @@
 
 #ifdef USE_ESP32
 
+#include <cinttypes>
 #include <cstdlib>
 #include <cstring>
 
@@ -304,7 +305,9 @@ void IRKWizardComponent::reboot() {
 }
 
 void IRKWizardComponent::set_advertising(bool on) {
-  if (!on) {
+  {
+    // A manual advertising command takes ownership from the wizard, even
+    // when it turns the radio back on after an unconfirmed stop.
     MutexGuard lock(snapshot_mutex_);
     if (capture_start_.state == CaptureStartState::PENDING ||
         capture_start_.state == CaptureStartState::READY)
@@ -325,6 +328,9 @@ bool IRKWizardComponent::stop_capture(uint32_t operation_id, uint32_t boot_id) {
     if (operation_id != 0 &&
         (capture_start_.operation_id != operation_id || capture_start_.boot_id != boot_id))
       return false;
+    // A lost acknowledgement can cause retries long after the panel or HA
+    // resumed advertising. Only an unnamed stop may cancel unowned work.
+    if (operation_id != 0 && capture_start_.state == CaptureStartState::CANCELLED) return true;
     // Cancel the run in the same lock scope as the check, named or not. The
     // deferred START checks and arms under this lock too, so it either armed
     // already, and cancel_capture() below undoes that, or it sees CANCELLED
@@ -368,7 +374,12 @@ CaptureStart IRKWizardComponent::start_capture() {
     }
     // Outside the lock: the start can wait for the BLE lock. A stop that lands
     // now has set intent OFF, which start_advertising() checks first.
-    if (available) irk_capture_->start_advertising();
+    if (available) {
+      irk_capture_->start_advertising();
+      // A Ready acknowledgement must never expose the previous run's
+      // cached terminal status, even before the next sensor publication.
+      refresh_snapshot_();
+    }
     MutexGuard lock(snapshot_mutex_);
     // OFF or another start can arrive while the radio operation runs. Its
     // queued main-task command still owns the final intent and acknowledgement.
@@ -392,10 +403,13 @@ WizardSnapshot IRKWizardComponent::get_snapshot() {
 void IRKWizardComponent::refresh_snapshot_() {
   if (!irk_capture_) return;
   WizardSnapshot next;
-  next.status = status_sensor_ ? status_sensor_->state : "idle";
   // One lock on irk_capture's state for the whole snapshot. An unchanged
   // history comes back empty, so keep the one already shared.
   irk_capture::SessionState core = irk_capture_->get_session_state(history_version_);
+  if (core.status && !irk_capture_->is_failed())
+    next.status = core.status;
+  else
+    next.status = status_sensor_ ? status_sensor_->state : "idle";
   if (core.history_changed) {
     // Shared, not copied. With a long history this is by far the largest value
     // the wizard holds, and every status request used to copy it twice more.
@@ -500,6 +514,14 @@ static void append_bond_clear_json(std::string& out, const irk_capture::BondClea
 }
 
 bool IRKWizardComponent::start_server_() {
+  if (stopping_server_) {
+    const esp_err_t stop_err = httpd_stop(stopping_server_);
+    if (stop_err != ESP_OK) {
+      ESP_LOGE(TAG, "Previous server still could not stop: %s", esp_err_to_name(stop_err));
+      return false;
+    }
+    stopping_server_ = nullptr;
+  }
   httpd_config_t config = HTTPD_DEFAULT_CONFIG();
   config.server_port = port_;
   // Every esp_http_server instance opens an internal UDP control socket on
@@ -552,7 +574,11 @@ bool IRKWizardComponent::start_server_() {
       // A server missing a route looks healthy but has controls that return
       // 404. Report the start as failed so loop() retries it as a whole.
       ESP_LOGE(TAG, "Failed to register %s: %s", route.uri, esp_err_to_name(rc));
-      httpd_stop(server_);
+      const esp_err_t stop_err = httpd_stop(server_);
+      if (stop_err != ESP_OK) {
+        ESP_LOGE(TAG, "Incomplete server could not stop: %s", esp_err_to_name(stop_err));
+        stopping_server_ = server_;
+      }
       server_ = nullptr;
       return false;
     }
@@ -576,7 +602,7 @@ void IRKWizardComponent::setup() {
 }
 
 void IRKWizardComponent::loop() {
-  if (!server_ && start_attempts_ < 20) {
+  if (!server_) {
     // httpd's internal control socket connects to 127.0.0.1; on this
     // ESP-IDF/LWIP integration that fails with EHOSTDOWN until the default
     // network interface (WiFi STA) is actually up - a loopback pseudo-netif
@@ -586,19 +612,25 @@ void IRKWizardComponent::loop() {
 #if defined(USE_WIFI) && defined(USE_WIFI_AP)
     ready = ready || (wifi::global_wifi_component && wifi::global_wifi_component->is_ap_active());
 #endif
-    if (!ready) return;
+    if (!ready) {
+      start_attempts_ = 0;  // A new connection gets the quick attempts again.
+      return;
+    }
     uint32_t now = millis();
-    if (now - last_start_attempt_ms_ < 500) return;
+    const bool slow = start_attempts_ >= FAST_START_ATTEMPTS;
+    if (now - last_start_attempt_ms_ < (slow ? SLOW_START_RETRY_MS : FAST_START_RETRY_MS)) return;
     last_start_attempt_ms_ = now;
-    start_attempts_++;
+    if (!slow) start_attempts_++;
     // irk_capture has a later setup priority than the wizard. Refresh after
     // all setup() calls, before HTTP can expose the provisional boot ID/state.
     refresh_snapshot_();
     last_snapshot_ms_ = now;
     if (start_server_()) {
       ESP_LOGI(TAG, "Wizard listening on port %u", port_);
-    } else if (start_attempts_ >= 20) {
-      this->mark_failed(LOG_STR("httpd_start failed after retries"));
+    } else if (!slow && start_attempts_ >= FAST_START_ATTEMPTS) {
+      // Memory or sockets may free up later, so never give up for good.
+      ESP_LOGW(TAG, "Wizard could not start after %u attempts; retrying every %" PRIu32 " s",
+               start_attempts_, SLOW_START_RETRY_MS / 1000);
     }
     return;
   }

@@ -497,10 +497,19 @@ jobs:
   # builds the two packages people actually install, so a misspelt option, an
   # id the wizard package expects but the base package renamed, or an
   # on_capture automation that no longer compiles fails here instead of in
-  # someone's build.
+  # someone's build. The oldest supported ESPHome builds them too: the compile
+  # job's minimum entry does not use the packages' own options or automations.
   shipped-packages:
-    name: ESPHome Compile (shipped packages)
+    name: ESPHome Compile (${{ matrix.name }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: shipped packages
+            esphome: esphome
+          - name: minimum / shipped packages
+            esphome: esphome==2026.9.0
     steps:
       - name: Checkout Code
         uses: actions/checkout@v5
@@ -511,7 +520,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install ESPHome
-        run: python -m pip install esphome
+        run: python -m pip install "${{ matrix.esphome }}"
 
       # Generated rather than committed, like the compile config above.
       - name: Prepare the packages

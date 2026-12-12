@@ -168,7 +168,13 @@ void IRKCaptureComponent::start_advertising(bool host_task) {
         rc = stop_rc != 0 ? stop_rc : BLE_HS_EBUSY;
       } else {
         operation = "GAP name update";
-        rc = ble_svc_gap_device_name_set(name_copy.c_str());
+        // A peer can still connect just before the stop above, and NimBLE reads
+        // this name without a lock we share. Leave an unchanged one alone: a new
+        // name only gets here after a rotation, with the radio already quiet.
+        // The current name is null if an earlier update ran out of memory.
+        const char* gap_name = ble_svc_gap_device_name();
+        if (gap_name == nullptr || name_copy != gap_name)
+          rc = ble_svc_gap_device_name_set(name_copy.c_str());
       }
     }
 
@@ -215,7 +221,8 @@ void IRKCaptureComponent::start_advertising(bool host_task) {
           advertising_start_attempts_ = 0;
           advertising_failure_log_time_ = 0;
           adv_restart_time_ = 0;
-          adv_hold_off_stop_ = 0;  // This start supersedes any hold-off.
+          adv_hold_off_stop_ = 0;    // This start supersedes any hold-off.
+          adv_stop_retry_time_ = 0;  // and any stop that was still being retried.
           pending_adv_pub_ = true;
         }
       }
@@ -305,6 +312,7 @@ bool IRKCaptureComponent::stop_advertising(bool host_task, uint32_t hold_off) {
         // was set means this stop would turn off advertising nobody holds off.
         if (hold_off != 0 && !hold_off_pending_locked_(hold_off)) {
           if (adv_hold_off_stop_ == hold_off) adv_hold_off_stop_ = 0;
+          if (advertising_requested_) adv_stop_retry_time_ = 0;
           return false;
         }
         host_generation = host_generation_;
@@ -320,7 +328,13 @@ bool IRKCaptureComponent::stop_advertising(bool host_task, uint32_t hold_off) {
       advertising_ = still_active;
       adv_stop_retry_time_ =
           still_active ? deadline_after(now_ms(), TimingConfig::ADV_RETRY_MS) : 0;
-      if (!still_active) adv_hold_off_stop_ = 0;
+      if (!still_active) {
+        adv_hold_off_stop_ = 0;
+      } else if (hold_off != 0 && hold_off_pending_locked_(hold_off)) {
+        // A failed controller stop needs the same retry as a busy BLE lock.
+        // Retain only the deadline that still owns this pause.
+        adv_hold_off_stop_ = hold_off;
+      }
     }
   }
   if (lock_timeout) {
@@ -403,11 +417,16 @@ CaptureResult IRKCaptureComponent::begin_capture() {
 
 CaptureResult IRKCaptureComponent::arm_capture() {
   CaptureResult baseline;
+  uint16_t previous_handle;
   {
     MutexGuard lock(state_mutex_);
     baseline = capture_result_;
     // Only a connection made after this start counts for the wizard.
     baseline.connection_generation = connection_generation_;
+    // Enforce the browser's generation boundary before an older result can
+    // claim the label or turn off advertising. Never close a replacement link.
+    previous_handle = conn_handle_;
+    invalidate_previous_captures_locked_();
     // An earlier attempt's outcome, held so it stays visible for a few
     // seconds, would otherwise open this attempt with its "failed" or
     // "no_irk". The wizard tells the user to go back and retry, which is
@@ -415,8 +434,22 @@ CaptureResult IRKCaptureComponent::arm_capture() {
     capture_status_ = CaptureStatus::NONE;
     status_result_hold_until_ = 0;
     set_advertising_intent_locked_(true);
+    // Like a successful start, this run supersedes any hold-off and stop
+    // retry. While a link is still up, start_advertising() returns early, so
+    // clear them here or the old hold-off would delay this run's restart.
+    adv_restart_time_ = 0;
+    adv_hold_off_stop_ = 0;
+    adv_stop_retry_time_ = 0;
   }
+  if (previous_handle != BLE_HS_CONN_HANDLE_NONE)
+    terminate_bounded_(previous_handle, baseline.connection_generation, "before wizard pairing");
   return baseline;
+}
+
+void IRKCaptureComponent::invalidate_previous_captures_locked_() {
+  cancelled_capture_generation_ = connection_generation_;
+  post_disc_timers_ = {};
+  late_enc_timers_ = {};
 }
 
 void IRKCaptureComponent::cancel_capture() {
@@ -430,7 +463,7 @@ void IRKCaptureComponent::cancel_capture() {
     generation = connection_generation_;
     // Disconnect fallback reads can still find a stored key. Invalidate those
     // results before the HTTP reply lets the browser save the next label.
-    cancelled_capture_generation_ = generation;
+    invalidate_previous_captures_locked_();
   }
   if (handle != BLE_HS_CONN_HANDLE_NONE)
     terminate_bounded_(handle, generation, "after wizard cancellation");

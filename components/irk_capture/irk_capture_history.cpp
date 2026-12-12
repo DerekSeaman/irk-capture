@@ -140,7 +140,7 @@ PublishDecision IRKCaptureComponent::record_observation_locked_(
 
       entry.last_published_ms = now;
       if (!entry.in_history) history.changed = true;  // Restored below.
-      restore_capture_history_(entry, decision);
+      entry.in_history = true;  // Background reconnects never claim a pending label.
       decision.reason = Reason::RECONNECT;
       decision.publish = true;
       return decision;
@@ -160,13 +160,9 @@ PublishDecision IRKCaptureComponent::record_observation_locked_(
   entry.addr_type = addr_type;
   entry.last_published_ms = now;
   entry.last_observed_generation = connection_generation;
-  entry.label = next_capture_label_;
+  restore_capture_history_(entry, decision);
   entry.verification = check;
   irk_cache_.push_back(std::move(entry));
-  if (!next_capture_label_.empty()) {
-    decision.label = next_capture_label_;
-    consume_capture_label_();  // Consume-once: next device starts unlabeled
-  }
   decision.reason = Reason::NEW_DEVICE;
   decision.cache_size = irk_cache_.size();
   decision.cache_limit = cache_limit;
@@ -176,12 +172,11 @@ PublishDecision IRKCaptureComponent::record_observation_locked_(
 
 void IRKCaptureComponent::restore_capture_history_(IRKCacheEntry& entry,
                                                    PublishDecision& out_decision) {
-  // A new publication can restore a forgotten history row, but duplicate
-  // extraction paths from the same connection must leave it hidden.
-  if (entry.in_history) return;
+  // A genuine re-pair can rename a visible entry. Preserve the existing
+  // name when the user did not supply a replacement.
   entry.in_history = true;
-  entry.label = next_capture_label_;
   if (!next_capture_label_.empty()) {
+    entry.label = next_capture_label_;
     out_decision.label = next_capture_label_;
     consume_capture_label_();
   }
@@ -278,10 +273,11 @@ void publish_and_log_irk(IRKCaptureComponent* self, const ble_addr_t& peer_id_ad
   PublishDecision decision;
   bool force_pairing_publish = false;
   bool is_repair = false;
-  bool capture_event = false;
   {
     MutexGuard lock(self->state_mutex_);
-    if (self->capture_cancelled_locked_(connection_generation)) return;
+    if (self->capture_cancelled_locked_(connection_generation) ||
+        self->capture_predates_clear_locked_(connection_generation))
+      return;
 
     force_pairing_publish = origin == CaptureOrigin::FRESH || origin == CaptureOrigin::REPAIR;
     is_repair = origin == CaptureOrigin::REPAIR;
@@ -290,9 +286,32 @@ void publish_and_log_irk(IRKCaptureComponent* self, const ble_addr_t& peer_id_ad
     // redundant. Cancel them before they can create log or counter noise.
     self->cancel_peer_timers_(peer_id_addr, connection_generation);
 
+    // If the original lookup and its retry both failed, a later stored
+    // key alone cannot prove a new pairing. Surface the ambiguity so the
+    // wizard can offer a retry. Never consume a label on this path.
+    if (!force_pairing_publish && self->cancelled_capture_generation_ != 0 &&
+        !self->accepted_key_locked_(peer_id_addr.type, addr_str, irk_hex)) {
+      if (self->connection_generation_ == connection_generation) {
+        self->irk_gave_up_ = true;
+        // An earlier fresh pairing's delayed read still owns this key and
+        // reports its own outcome. Leave this reconnect quiet until then.
+        if (self->capture_pending_locked_(peer_id_addr)) return;
+        // Reported once here; later reads of this link would only repeat it.
+        self->settled_generation_ = connection_generation;
+        self->report_capture_failure_locked_(connection_generation);
+        if (self->advertising_requested_) {
+          self->adv_restart_time_ =
+              deadline_after(now_ms(), TimingConfig::ADV_SUPPRESS_RESTART_DELAY_MS);
+          if (self->advertising_) self->adv_hold_off_stop_ = self->adv_restart_time_;
+        }
+      }
+      return;
+    }
+
     decision = self->record_observation_locked_(
         irk_hex, addr_str, peer_id_addr.type, connection_generation, force_pairing_publish, check);
     should_publish = decision.publish;
+    bool capture_event = false;
     const bool is_new_device = decision.reason == PublishDecision::Reason::NEW_DEVICE;
     const bool key_changed = decision.reason == PublishDecision::Reason::KEY_CHANGED;
 
@@ -316,6 +335,14 @@ void publish_and_log_irk(IRKCaptureComponent* self, const ble_addr_t& peer_id_ad
       max_reached = capture_event && self->capture_limit_reached_locked_();
       stop_after_capture_hit = self->stop_after_capture_ && capture_event;
     }
+
+    // Commit the result with its history row, counts and label. A Stop or a new
+    // run lands before all of them or after all of them, never in between.
+    // Called even for coalesced or rate-limited observations: it decides
+    // whether this may replace what is displayed.
+    self->stage_irk_result_locked_(irk_hex, addr_str, connection_generation, capture_event,
+                                   should_publish && (max_reached || stop_after_capture_hit),
+                                   check);
   }  // Release mutex before slow logging/publishing operations
 
   log_publish_decision(decision, addr_str);
@@ -343,11 +370,6 @@ void publish_and_log_irk(IRKCaptureComponent* self, const ble_addr_t& peer_id_ad
                "Reconnect limit reached; suppressing advertising to break the reconnect loop.");
     }
   }
-
-  // Called even for coalesced or rate-limited observations: the sensor decides
-  // whether this may replace what is displayed (see publish_irk_to_sensors()).
-  self->publish_irk_to_sensors(irk_hex, addr_str, connection_generation, capture_event,
-                               should_publish && (max_reached || stop_after_capture_hit), check);
 
   if (!should_publish) {
     return;
@@ -383,17 +405,24 @@ BondClearResult IRKCaptureComponent::get_bond_clear_result() {
   return bond_clear_result_;
 }
 
+void IRKCaptureComponent::clear_history_locked_() {
+  for (auto& entry : irk_cache_) {
+    entry.in_history = false;
+    entry.label.clear();
+  }
+  history_changed_locked_();
+  // A delayed read may already hold a key from before this clear. A link that
+  // is still up keeps its capture unless the bonds are cleared after it closes.
+  history_cleared_generation_ = connected_ ? connection_generation_ - 1 : connection_generation_;
+}
+
 BondClearResult IRKCaptureComponent::request_bond_clear() {
   BondClearResult result;
   {
     MutexGuard lock(state_mutex_);
     // These entries also coalesce disconnect/timer reads and account for unique
     // devices. Hide history instead of discarding that session bookkeeping.
-    for (auto& entry : irk_cache_) {
-      entry.in_history = false;
-      entry.label.clear();
-    }
-    history_changed_locked_();
+    clear_history_locked_();
     if (bond_clear_pending_) return bond_clear_result_;
     if (++bond_clear_result_.operation_id == 0) ++bond_clear_result_.operation_id;
     bond_clear_result_.history_cleared = true;
@@ -431,7 +460,7 @@ void IRKCaptureComponent::notify_bond_clear_() {
     const bool terminate_due = pending_terminate_handle_ != BLE_HS_CONN_HANDLE_NONE &&
                                (pending_terminate_retry_time_ == 0 ||
                                 deadline_reached(now_ms(), pending_terminate_retry_time_));
-    const bool untracked_due = untracked_terminate_handle_ != BLE_HS_CONN_HANDLE_NONE;
+    const bool untracked_due = untracked_termination_due_locked_(now_ms());
     if (!bond_clear_task_ || (!bond_clear_pending_ && !mac_rotation_cleanup_pending_ &&
                               !terminate_due && !untracked_due))
       return;
@@ -470,13 +499,13 @@ void IRKCaptureComponent::handle_forget_bonds_() {
   uint32_t operation_id;
   uint32_t host_generation;
   BondClearState state = BondClearState::BUSY;
-  std::string reason = "Bluetooth maintenance is busy; retry once idle.";
   {
     MutexGuard lock(state_mutex_);
     if (!bond_clear_pending_) return;  // Duplicate wake-up, reset, or other maintenance work.
     operation_id = bond_clear_result_.operation_id;
     host_generation = bond_clear_host_generation_;
   }
+  std::string reason = "Bluetooth maintenance is busy; retry once idle.";
   // Call only while holding state_mutex_. A reset may cancel this request and
   // a new one may start while an unlocked BLE/store operation is returning.
   const auto still_current = [&]() {
@@ -530,6 +559,9 @@ void IRKCaptureComponent::handle_forget_bonds_() {
   {
     MutexGuard lock(state_mutex_);
     if (!still_current()) return;
+    // A link up at the request may have finished pairing and closed before this
+    // ran. Its bond has just been cleared too, so clear its row with it.
+    if (can_clear) clear_history_locked_();
     bond_clear_pending_ = false;
     bond_clear_result_.state = state;
     bond_clear_result_.reason = reason;

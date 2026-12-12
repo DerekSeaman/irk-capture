@@ -95,6 +95,9 @@ struct TimingConfig {
   static constexpr uint32_t TERMINATE_PENDING_GRACE_MS =
       2000;  // Wait for asynchronous disconnect callback before retrying
   static constexpr uint8_t TERMINATE_MAX_ATTEMPTS = 5;
+  static constexpr uint32_t UNTRACKED_CLOSE_TIMEOUT_MS =
+      40000;  // Longest an accepted disconnect of an untracked link may take.
+              // Closing normally can last the supervision timeout, up to 32 s.
   static constexpr uint32_t TIMEOUT_COOLDOWN_MS =
       5000;  // Cooldown after pairing timeout before re-advertising (prevents
              // rapid-fire loop)

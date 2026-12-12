@@ -339,11 +339,15 @@ bool IRKCaptureComponent::request_mac_rotation_(bool refresh_name, const NameCha
   bool disconnect_unavailable = false;
   uint16_t conn_handle_copy;
   uint32_t conn_generation_copy;
-  auto commit_request = [&]() {
+  {
+    // Only the intent changes here. NimBLE reads its GAP Device Name on the host
+    // task without a lock we share, and replacing it frees the old string, so it
+    // must not be written while a peer can read it. start_advertising() writes
+    // it once the rotation has closed the link and stopped the radio.
     MutexGuard lock(state_mutex_);
 
-    // A GAP name call can span a reset or a newer rotation request. Reject its
-    // stale completion without cancelling or renaming that newer operation.
+    // A reset or a newer request can land after the name was accepted. Reject
+    // the stale change without cancelling or renaming that newer operation.
     if (name_change && (name_change->host_generation != host_generation_ ||
                         name_change->rotation_generation != mac_rotation_generation_ ||
                         name_change->name_generation != ble_name_generation_)) {
@@ -388,43 +392,7 @@ bool IRKCaptureComponent::request_mac_rotation_(bool refresh_name, const NameCha
       abort_rotation_locked_();
       disconnect_unavailable = true;
     }
-    return true;
-  };
-
-  if (accepted_name) {
-    // Keep the GAP write and acceptance serialized with other name writes. A
-    // newer no-op name or refresh may supersede us during the stack call; in
-    // that case restore the accepted GAP value before releasing the BLE lock.
-    BleOpGuard ble_lock(ble_op_mutex_, pdMS_TO_TICKS(TimingConfig::BLE_OP_LOCK_WAIT_MS));
-    if (!ble_lock.acquired()) {
-      ESP_LOGW(TAG, "update_ble_name: ble_op_mutex timeout, name update skipped");
-      MutexGuard lock(state_mutex_);
-      pending_ble_name_pub_ = true;
-      return false;
-    }
-    const int rc = ble_svc_gap_device_name_set(accepted_name->c_str());
-    if (rc != 0) {
-      ESP_LOGE(TAG, "ble_svc_gap_device_name_set failed rc=%d", rc);
-      MutexGuard lock(state_mutex_);
-      pending_ble_name_pub_ = true;
-      return false;
-    }
-    if (!commit_request()) {
-      std::string current_name;
-      {
-        MutexGuard lock(state_mutex_);
-        current_name = advertised_name_();
-      }
-      const int restore_rc = ble_svc_gap_device_name_set(current_name.c_str());
-      if (restore_rc != 0) {
-        ESP_LOGW(TAG, "Restoring accepted GAP name after a superseded write failed rc=%d",
-                 restore_rc);
-      }
-      return false;
-    }
-  } else if (!commit_request()) {
-    return false;
-  }  // Release both mutexes before stopping advertising or terminating a link.
+  }  // Release the mutex before stopping advertising or terminating a link.
 
   if (disconnect_unavailable) {
     ESP_LOGW(TAG, "MAC rotation needs a disconnect, but the BLE worker is unavailable");
