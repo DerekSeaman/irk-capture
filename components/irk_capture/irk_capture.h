@@ -181,7 +181,8 @@ class IRKCaptureStopAfterCaptureSwitch : public switch_::Switch {
   IRKCaptureComponent* parent_ { nullptr };
 };
 
-// Text input: consume-once label for the next device added or restored to visible history.
+// Text input: consume-once label for the next device added or restored to visible
+// history, or the next visible one deliberately paired again or whose key changed.
 class IRKCaptureLabelText : public text::Text {
  public:
   void set_parent(IRKCaptureComponent* parent) {
@@ -431,9 +432,10 @@ class IRKCaptureComponent : public Component {
   // the same limit.
   static constexpr size_t CAPTURE_LABEL_MAX_LEN = 24;
   // Sanitizes, trims, stores, and returns the label for the next device added
-  // or restored to visible history (consumed once). Keeps [A-Za-z0-9 _-'] up
-  // to CAPTURE_LABEL_MAX_LEN chars; "" clears it; unusable/space-only text is
-  // rejected and the current label kept.
+  // or restored to visible history (consumed once). A visible device paired
+  // again, or whose key changed, takes it too, replacing its old label. Keeps
+  // [A-Za-z0-9 _-'] up to CAPTURE_LABEL_MAX_LEN chars; "" clears it;
+  // unusable/space-only text is rejected and the current label kept.
   LabelUpdateResult set_next_capture_label(const std::string& value);
   // Clears visible history, retaining deduplication/capture accounting. The
   // NimBLE task clears stored bonds only when no peer is connected.
