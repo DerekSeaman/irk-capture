@@ -499,6 +499,13 @@ class IRKCaptureComponent : public Component {
     return generation != 0 && cancelled_capture_generation_ != 0 &&
            static_cast<int32_t>(generation - cancelled_capture_generation_) <= 0;
   }
+  // The last connection whose pairing Clear Pairings discarded. A read of its
+  // bond that was queued or running at the time must not bring a row back.
+  uint32_t history_cleared_generation_ { 0 };
+  bool capture_predates_clear_locked_(uint32_t generation) const {
+    return generation != 0 && history_cleared_generation_ != 0 &&
+           static_cast<int32_t>(generation - history_cleared_generation_) <= 0;
+  }
   CaptureOrigin connection_origin_ { CaptureOrigin::UNKNOWN };
   // The stored key that made this connection UNCLAIMED_BOND; read only then.
   std::string unclaimed_key_;
@@ -746,17 +753,19 @@ class IRKCaptureComponent : public Component {
   // and publishing, outside state_mutex_. Zero due_ms when none.
   PeerTimer peer_timer_in_flight_ {};
   // Caller holds state_mutex_. True while a fresh pairing or re-pair from an
-  // earlier, uncancelled connection still has a delayed read queued or running
-  // for this peer. Its bond is not yet in irk_cache_, but it is not a leftover:
-  // a quick reconnect finishes that pairing rather than unpairing it or
-  // reporting a failure. *out (if given) receives the pending read, REPAIR
-  // preferred over FRESH so a re-pair keeps its provenance.
+  // earlier connection, neither cancelled nor discarded by Clear Pairings,
+  // still has a delayed read queued or running for this peer. Its bond is not
+  // yet in irk_cache_, but it is not a leftover: a quick reconnect finishes
+  // that pairing rather than unpairing it or reporting a failure. *out (if
+  // given) receives the pending read, REPAIR preferred over FRESH so a re-pair
+  // keeps its provenance.
   bool capture_pending_locked_(const ble_addr_t& peer, PeerTimer* out = nullptr) const {
     const PeerTimer* found = nullptr;
     auto consider = [&](const PeerTimer& timer) {
       if (timer.due_ms == 0 || timer.peer_id.type != peer.type ||
           (timer.origin != CaptureOrigin::FRESH && timer.origin != CaptureOrigin::REPAIR) ||
-          capture_cancelled_locked_(timer.connection_generation))
+          capture_cancelled_locked_(timer.connection_generation) ||
+          capture_predates_clear_locked_(timer.connection_generation))
         return;
       for (size_t i = 0; i < sizeof(peer.val); ++i)
         if (timer.peer_id.val[i] != peer.val[i]) return;
