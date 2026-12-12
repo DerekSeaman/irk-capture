@@ -529,6 +529,12 @@ bool IRKCaptureComponent::handle_connection_timeout_(uint32_t now) {
   {
     MutexGuard lock(state_mutex_);
     if (!is_current()) return true;
+    if (rc == BLE_HS_ENOTCONN) {
+      // The link closed after the descriptor lookup above. There is nothing
+      // left to terminate, so even the last attempt must not reboot.
+      finish_disconnect_(now);
+      return true;
+    }
     if (accepted) {
       connection_timeout_.retry_ms = deadline_after(now, TimingConfig::TERMINATE_PENDING_GRACE_MS);
     }
