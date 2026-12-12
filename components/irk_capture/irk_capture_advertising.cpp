@@ -168,7 +168,13 @@ void IRKCaptureComponent::start_advertising(bool host_task) {
         rc = stop_rc != 0 ? stop_rc : BLE_HS_EBUSY;
       } else {
         operation = "GAP name update";
-        rc = ble_svc_gap_device_name_set(name_copy.c_str());
+        // A peer can still connect just before the stop above, and NimBLE reads
+        // this name without a lock we share. Leave an unchanged one alone: a new
+        // name only gets here after a rotation, with the radio already quiet.
+        // The current name is null if an earlier update ran out of memory.
+        const char* gap_name = ble_svc_gap_device_name();
+        if (gap_name == nullptr || name_copy != gap_name)
+          rc = ble_svc_gap_device_name_set(name_copy.c_str());
       }
     }
 
