@@ -179,6 +179,9 @@ class IRKWizardComponent : public Component {
   std::atomic<bool> profile_change_pending_ { false };
 
   httpd_handle_t server_ { nullptr };
+  // A partly started server whose shutdown failed. It still owns the port, so it
+  // must be stopped before another start. Main task only.
+  httpd_handle_t stopping_server_ { nullptr };
   // Lock order: snapshot_mutex_, then irk_capture's state_mutex_ (the
   // deferred START arms capture under it). Never take this one while holding
   // state_mutex_, and never make a BLE call under it.
@@ -190,6 +193,10 @@ class IRKWizardComponent : public Component {
   // 0 until the first refresh, which therefore always builds the history.
   uint32_t history_version_ { 0 };
   uint32_t last_start_attempt_ms_ { 0 };
+  // Quick attempts since the network came up, then one every SLOW_START_RETRY_MS.
+  static constexpr uint8_t FAST_START_ATTEMPTS = 20;
+  static constexpr uint32_t FAST_START_RETRY_MS = 500;
+  static constexpr uint32_t SLOW_START_RETRY_MS = 60000;
   uint8_t start_attempts_ { 0 };
 
   bool start_server_();

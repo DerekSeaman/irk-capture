@@ -2,6 +2,7 @@
 
 #ifdef USE_ESP32
 
+#include <cinttypes>
 #include <cstdlib>
 #include <cstring>
 
@@ -513,6 +514,14 @@ static void append_bond_clear_json(std::string& out, const irk_capture::BondClea
 }
 
 bool IRKWizardComponent::start_server_() {
+  if (stopping_server_) {
+    const esp_err_t stop_err = httpd_stop(stopping_server_);
+    if (stop_err != ESP_OK) {
+      ESP_LOGE(TAG, "Previous server still could not stop: %s", esp_err_to_name(stop_err));
+      return false;
+    }
+    stopping_server_ = nullptr;
+  }
   httpd_config_t config = HTTPD_DEFAULT_CONFIG();
   config.server_port = port_;
   // Every esp_http_server instance opens an internal UDP control socket on
@@ -565,7 +574,11 @@ bool IRKWizardComponent::start_server_() {
       // A server missing a route looks healthy but has controls that return
       // 404. Report the start as failed so loop() retries it as a whole.
       ESP_LOGE(TAG, "Failed to register %s: %s", route.uri, esp_err_to_name(rc));
-      httpd_stop(server_);
+      const esp_err_t stop_err = httpd_stop(server_);
+      if (stop_err != ESP_OK) {
+        ESP_LOGE(TAG, "Incomplete server could not stop: %s", esp_err_to_name(stop_err));
+        stopping_server_ = server_;
+      }
       server_ = nullptr;
       return false;
     }
@@ -589,7 +602,7 @@ void IRKWizardComponent::setup() {
 }
 
 void IRKWizardComponent::loop() {
-  if (!server_ && start_attempts_ < 20) {
+  if (!server_) {
     // httpd's internal control socket connects to 127.0.0.1; on this
     // ESP-IDF/LWIP integration that fails with EHOSTDOWN until the default
     // network interface (WiFi STA) is actually up - a loopback pseudo-netif
@@ -599,19 +612,25 @@ void IRKWizardComponent::loop() {
 #if defined(USE_WIFI) && defined(USE_WIFI_AP)
     ready = ready || (wifi::global_wifi_component && wifi::global_wifi_component->is_ap_active());
 #endif
-    if (!ready) return;
+    if (!ready) {
+      start_attempts_ = 0;  // A new connection gets the quick attempts again.
+      return;
+    }
     uint32_t now = millis();
-    if (now - last_start_attempt_ms_ < 500) return;
+    const bool slow = start_attempts_ >= FAST_START_ATTEMPTS;
+    if (now - last_start_attempt_ms_ < (slow ? SLOW_START_RETRY_MS : FAST_START_RETRY_MS)) return;
     last_start_attempt_ms_ = now;
-    start_attempts_++;
+    if (!slow) start_attempts_++;
     // irk_capture has a later setup priority than the wizard. Refresh after
     // all setup() calls, before HTTP can expose the provisional boot ID/state.
     refresh_snapshot_();
     last_snapshot_ms_ = now;
     if (start_server_()) {
       ESP_LOGI(TAG, "Wizard listening on port %u", port_);
-    } else if (start_attempts_ >= 20) {
-      this->mark_failed(LOG_STR("httpd_start failed after retries"));
+    } else if (!slow && start_attempts_ >= FAST_START_ATTEMPTS) {
+      // Memory or sockets may free up later, so never give up for good.
+      ESP_LOGW(TAG, "Wizard could not start after %u attempts; retrying every %" PRIu32 " s",
+               start_attempts_, SLOW_START_RETRY_MS / 1000);
     }
     return;
   }
