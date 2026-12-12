@@ -611,8 +611,9 @@ void IRKCaptureComponent::poll_irk_if_due(uint32_t now) {
         MutexGuard lock(state_mutex_);
         // Only give up on the connection this poll was actually running against.
         if (connected_ && connection_generation_ == connection_generation_copy) {
+          // This last read may have found a no-IRK bond and settled the link.
+          gave_up = !irk_gave_up_;
           irk_gave_up_ = true;
-          gave_up = true;
         }
       }
       if (gave_up) report_capture_failure_(connection_generation_copy);
