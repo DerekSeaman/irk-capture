@@ -1,12 +1,8 @@
 """Text input platform for IRK Capture component."""
 
-from pathlib import Path
-import re
-
 import esphome.codegen as cg
 import esphome.config_validation as cv
 from esphome.components import text
-from esphome.core import EsphomeError
 
 from . import (
     BLE_NAME_MAX_LEN,
@@ -14,30 +10,11 @@ from . import (
     CONF_IRK_CAPTURE_ID,
     KEYBOARD_DEFAULT_NAME,
     IRKCaptureComponent,
+    header_constant,
     irk_capture_ns,
 )
 
 CONF_NEXT_CAPTURE_LABEL = "next_capture_label"
-
-
-def capture_label_max_len():
-    """Read IRKCaptureComponent::CAPTURE_LABEL_MAX_LEN from the C++ header.
-
-    The firmware trims a label to that length, so the entity must offer the
-    same limit. Reading it keeps one definition instead of a copy that drifts.
-    """
-    path = Path(__file__).parent / "irk_capture.h"
-    try:
-        header = path.read_text()
-    except OSError as err:
-        raise EsphomeError(f"irk_capture cannot read {path}: {err}") from err
-    match = re.search(r"\bCAPTURE_LABEL_MAX_LEN = (\d+);", header)
-    if match is None:
-        raise EsphomeError(
-            f"irk_capture: CAPTURE_LABEL_MAX_LEN is not defined as a number in {path}"
-        )
-    return int(match.group(1))
-
 
 IRKCaptureText = irk_capture_ns.class_("IRKCaptureText", text.Text)
 IRKCaptureLabelText = irk_capture_ns.class_("IRKCaptureLabelText", text.Text)
@@ -69,6 +46,8 @@ async def to_code(config):
 
     if CONF_NEXT_CAPTURE_LABEL in config:
         txt = await text.new_text(
-            config[CONF_NEXT_CAPTURE_LABEL], max_length=capture_label_max_len()
+            config[CONF_NEXT_CAPTURE_LABEL],
+            # The firmware trims a label to this length, so offer the same limit.
+            max_length=header_constant("irk_capture.h", "CAPTURE_LABEL_MAX_LEN"),
         )
         cg.add(parent.set_next_capture_label_text(txt))

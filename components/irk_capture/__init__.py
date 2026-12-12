@@ -98,10 +98,12 @@ def validate_continuous_mode_config(config):
     if continuous_mode and max_captures == 0:
         import logging
 
+        kept = header_constant("irk_capture.h", "MIN_CACHE_ENTRIES")
         logging.getLogger(__name__).warning(
             "max_captures=0 enables unlimited unique-device capture mode (no auto-stop). "
-            "Only the 32 most recent devices are kept in the session history. "
-            "This is not recommended for production. Set a specific limit (e.g., max_captures=5)."
+            "Only the %d most recent devices are kept in the session history. "
+            "This is not recommended for production. Set a specific limit (e.g., max_captures=5).",
+            kept,
         )
 
     return config

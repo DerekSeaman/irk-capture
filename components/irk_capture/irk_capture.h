@@ -598,7 +598,8 @@ class IRKCaptureComponent : public Component {
   // well above the default capture limit on purpose: advertising can be turned
   // back on after the limit is reached, and devices captured then must not
   // push earlier ones out of the history. An evicted device that returns is
-  // treated as new. Unlimited mode (max_captures 0) uses the floor.
+  // treated as new. Unlimited mode (max_captures 0) uses the floor, and
+  // __init__.py parses this declaration for the warning it shows then.
   static constexpr size_t MIN_CACHE_ENTRIES = 32;
   size_t cache_limit_() const {
     return max_captures_ > MIN_CACHE_ENTRIES ? max_captures_ : MIN_CACHE_ENTRIES;
