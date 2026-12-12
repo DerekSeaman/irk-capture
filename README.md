@@ -2,7 +2,7 @@
 
 ![Linting Status](https://github.com/DerekSeaman/irk-capture/actions/workflows/lint.yml/badge.svg) [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-donate-yellow?logo=buy-me-a-coffee&logoColor=white)](https://buymeacoffee.com/vdereks)
 
-This ESPHome package will capture Apple and Android Bluetooth Identity Resolving Keys (IRK) using an ESP32 running ESPHome. Use the captured IRKs with the [Private BLE Device](https://www.home-assistant.io/integrations/private_ble_device/) integration in Home Assistant for reliable room-level presence detection. I use the [Bermuda BLE Trilateration](https://github.com/agittins/bermuda?tab=readme-ov-file) integration with IRKs for room-level presence detection.
+This ESPHome package turns an ESP32 into a tool for capturing the Bluetooth Identity Resolving Keys (IRKs) of Apple and Android devices. Once you add a captured IRK to Home Assistant's [Private BLE Device](https://www.home-assistant.io/integrations/private_ble_device/) integration, Home Assistant can recognize that device even as its Bluetooth address changes. I pair it with the [Bermuda BLE Trilateration](https://github.com/agittins/bermuda?tab=readme-ov-file) integration for reliable room-level presence detection.
 
 You can capture IRKs through two interfaces: the ESP32's ESPHome device page in Home Assistant, or an optional standalone web wizard served by the ESP32. The wizard guides you through the capture process in your browser without needing Home Assistant. See [Optional: The Capture Wizard Package](#optional-the-capture-wizard-package) later in this README for setup instructions.
 
