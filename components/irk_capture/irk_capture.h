@@ -420,10 +420,6 @@ class IRKCaptureComponent : public Component {
   // GAP event handler (static trampoline)
   static int gap_event_handler(struct ble_gap_event* event, void* arg);
 
-  // Sensor publishing helper
-  void publish_irk_to_sensors(const std::string& irk_hex, const std::string& addr_str,
-                              uint32_t connection_generation = 0, bool capture_event = false,
-                              bool stop_after_result = false, IrkCheck check = IrkCheck::UNCHECKED);
   void publish_effective_mac();
 
   // Wizard-facing runtime controls and session snapshots.
@@ -866,6 +862,12 @@ class IRKCaptureComponent : public Component {
                                              uint8_t addr_type, uint32_t connection_generation,
                                              bool force_pairing_publish,
                                              IrkCheck check = IrkCheck::UNCHECKED);
+  // Caller holds state_mutex_, has checked that the connection is not cancelled,
+  // and keeps the lock from record_observation_locked_(). Stages the result,
+  // its event and any automatic OFF for the main task.
+  void stage_irk_result_locked_(const std::string& irk_hex, const std::string& addr_str,
+                                uint32_t connection_generation, bool capture_event,
+                                bool stop_after_result, IrkCheck check);
   // Caller holds state_mutex_.
   void restore_capture_history_(IRKCacheEntry& entry, PublishDecision& out_decision);
   static std::string format_history_json_(const std::vector<IRKCacheEntry>& cache);

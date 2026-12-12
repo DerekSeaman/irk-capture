@@ -273,7 +273,6 @@ void publish_and_log_irk(IRKCaptureComponent* self, const ble_addr_t& peer_id_ad
   PublishDecision decision;
   bool force_pairing_publish = false;
   bool is_repair = false;
-  bool capture_event = false;
   {
     MutexGuard lock(self->state_mutex_);
     if (self->capture_cancelled_locked_(connection_generation)) return;
@@ -310,6 +309,7 @@ void publish_and_log_irk(IRKCaptureComponent* self, const ble_addr_t& peer_id_ad
     decision = self->record_observation_locked_(
         irk_hex, addr_str, peer_id_addr.type, connection_generation, force_pairing_publish, check);
     should_publish = decision.publish;
+    bool capture_event = false;
     const bool is_new_device = decision.reason == PublishDecision::Reason::NEW_DEVICE;
     const bool key_changed = decision.reason == PublishDecision::Reason::KEY_CHANGED;
 
@@ -333,6 +333,14 @@ void publish_and_log_irk(IRKCaptureComponent* self, const ble_addr_t& peer_id_ad
       max_reached = capture_event && self->capture_limit_reached_locked_();
       stop_after_capture_hit = self->stop_after_capture_ && capture_event;
     }
+
+    // Commit the result with its history row, counts and label. A Stop or a new
+    // run lands before all of them or after all of them, never in between.
+    // Called even for coalesced or rate-limited observations: it decides
+    // whether this may replace what is displayed.
+    self->stage_irk_result_locked_(irk_hex, addr_str, connection_generation, capture_event,
+                                   should_publish && (max_reached || stop_after_capture_hit),
+                                   check);
   }  // Release mutex before slow logging/publishing operations
 
   log_publish_decision(decision, addr_str);
@@ -360,11 +368,6 @@ void publish_and_log_irk(IRKCaptureComponent* self, const ble_addr_t& peer_id_ad
                "Reconnect limit reached; suppressing advertising to break the reconnect loop.");
     }
   }
-
-  // Called even for coalesced or rate-limited observations: the sensor decides
-  // whether this may replace what is displayed (see publish_irk_to_sensors()).
-  self->publish_irk_to_sensors(irk_hex, addr_str, connection_generation, capture_event,
-                               should_publish && (max_reached || stop_after_capture_hit), check);
 
   if (!should_publish) {
     return;

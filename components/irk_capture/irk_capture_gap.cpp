@@ -329,7 +329,7 @@ int handle_gap_disconnect(IRKCaptureComponent* self, struct ble_gap_event* ev) {
 
   // Update advertising state and snapshot restart conditions in one lock.
   // The capture that reaches the limit turns advertising off with its result
-  // (publish_irk_to_sensors()), so this follows the intent. Rechecking the
+  // (stage_irk_result_locked_()), so this follows the intent. Rechecking the
   // limit here would also turn off advertising the user re-enabled after the
   // limit, on any later disconnect that captured nothing.
   bool requested;
