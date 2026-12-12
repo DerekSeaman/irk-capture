@@ -249,7 +249,7 @@ If advertising fails to start, the ESP32 keeps retrying on its own, quickly at f
 | `captured` | A key was just captured (or the device was deliberately re-paired) |
 | `reconnected` | A device that was already paired reconnected; its key was read again, but this isn't a new capture. Shown until the connection closes, usually under a second |
 | `no_irk` | Pairing completed but the peer sent no identity key - see the IRK sensor |
-| `failed` | Pairing ended without a result, or Bluetooth did not start - see [Status shows failed](#status-shows-failed) |
+| `failed` | Pairing failed or timed out, or Bluetooth did not start - see [Status shows failed](#status-shows-failed) |
 
 `captured`, `no_irk` and `failed` stay on screen for a few seconds so you don't miss them. A device you already captured that reconnects in the background won't replace the result you're looking at. The exception is `failed` for Bluetooth that won't start: it stays until Bluetooth starts or the device restarts.
 
@@ -477,7 +477,7 @@ Watches that require "reverse" pairing (i.e. the watch advertises as a device th
 
 `failed` means one of two things. Check the device log to see which.
 
-- **A pairing ended without a result.** The log shows `ENC_CHANGE failed`, `IRK not found`, or `Encryption timeout` / `Pairing timeout` when the device connected but never finished pairing. See [IRK Not Captured After Pairing](#irk-not-captured-after-pairing).
+- **A pairing failed or timed out.** The log shows `ENC_CHANGE failed`, `IRK not found`, or `Encryption timeout` / `Pairing timeout` when the device connected but never finished pairing. See [IRK Not Captured After Pairing](#irk-not-captured-after-pairing). If the device simply disconnects before pairing finishes, that isn't reported as `failed`: Status goes back to `advertising` so you can try again, or to `idle` if advertising is off.
 - **Bluetooth didn't start.** The log shows one of two things:
   - `Bluetooth host has not synchronised`, after 30 seconds. Status stays `failed` until Bluetooth starts. The ESP32 restarts by itself after 5 minutes if nothing has been captured. If the restarts continue, check the Bluetooth configuration in your build, and do a clean build.
   - An error during setup, such as `nimble_port_init failed` or `nvs_flash_init failed`. Status shows `failed` straight away and the component stops, so the ESP32 doesn't restart by itself. Fix the error the log names, usually the Bluetooth configuration in your build, then do a clean build and restart the ESP32.
