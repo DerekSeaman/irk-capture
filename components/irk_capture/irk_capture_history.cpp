@@ -275,7 +275,9 @@ void publish_and_log_irk(IRKCaptureComponent* self, const ble_addr_t& peer_id_ad
   bool is_repair = false;
   {
     MutexGuard lock(self->state_mutex_);
-    if (self->capture_cancelled_locked_(connection_generation)) return;
+    if (self->capture_cancelled_locked_(connection_generation) ||
+        self->capture_predates_clear_locked_(connection_generation))
+      return;
 
     force_pairing_publish = origin == CaptureOrigin::FRESH || origin == CaptureOrigin::REPAIR;
     is_repair = origin == CaptureOrigin::REPAIR;
@@ -403,17 +405,24 @@ BondClearResult IRKCaptureComponent::get_bond_clear_result() {
   return bond_clear_result_;
 }
 
+void IRKCaptureComponent::clear_history_locked_() {
+  for (auto& entry : irk_cache_) {
+    entry.in_history = false;
+    entry.label.clear();
+  }
+  history_changed_locked_();
+  // A delayed read may already hold a key from before this clear. A link that
+  // is still up keeps its capture unless the bonds are cleared after it closes.
+  history_cleared_generation_ = connected_ ? connection_generation_ - 1 : connection_generation_;
+}
+
 BondClearResult IRKCaptureComponent::request_bond_clear() {
   BondClearResult result;
   {
     MutexGuard lock(state_mutex_);
     // These entries also coalesce disconnect/timer reads and account for unique
     // devices. Hide history instead of discarding that session bookkeeping.
-    for (auto& entry : irk_cache_) {
-      entry.in_history = false;
-      entry.label.clear();
-    }
-    history_changed_locked_();
+    clear_history_locked_();
     if (bond_clear_pending_) return bond_clear_result_;
     if (++bond_clear_result_.operation_id == 0) ++bond_clear_result_.operation_id;
     bond_clear_result_.history_cleared = true;
@@ -550,6 +559,9 @@ void IRKCaptureComponent::handle_forget_bonds_() {
   {
     MutexGuard lock(state_mutex_);
     if (!still_current()) return;
+    // A link up at the request may have finished pairing and closed before this
+    // ran. Its bond has just been cleared too, so clear its row with it.
+    if (can_clear) clear_history_locked_();
     bond_clear_pending_ = false;
     bond_clear_result_.state = state;
     bond_clear_result_.reason = reason;

@@ -312,6 +312,7 @@ void IRKCaptureComponent::run_peer_timer_(std::array<PeerTimer, PEER_TIMER_CAPAC
     MutexGuard lock(state_mutex_);
     if (connected_ || connection_generation_ != due.connection_generation ||
         capture_cancelled_locked_(due.connection_generation) ||
+        capture_predates_clear_locked_(due.connection_generation) ||
         last_result_generation_ == due.connection_generation ||
         settled_generation_ == due.connection_generation)
       return;
@@ -631,7 +632,8 @@ void IRKCaptureComponent::publish_no_irk_(const ble_addr_t& peer_id, uint32_t co
     // A completed no-IRK observation finishes this connection's capture work,
     // including a bonded reconnect that must not replace the displayed result.
     if (connection_generation != connection_generation_ ||
-        capture_cancelled_locked_(connection_generation))
+        capture_cancelled_locked_(connection_generation) ||
+        capture_predates_clear_locked_(connection_generation))
       return;
     if (connected_) irk_gave_up_ = true;
     cancel_peer_timers_(peer_id, connection_generation);
@@ -929,6 +931,7 @@ void IRKCaptureComponent::report_capture_failure_locked_(uint32_t connection_gen
   // this connection has already produced.
   if (connection_generation == 0 || connection_generation != connection_generation_ ||
       capture_cancelled_locked_(connection_generation) ||
+      capture_predates_clear_locked_(connection_generation) ||
       last_result_generation_ == connection_generation ||
       (capture_status_ == CaptureStatus::FAILED && failed_generation_ == connection_generation))
     return;
