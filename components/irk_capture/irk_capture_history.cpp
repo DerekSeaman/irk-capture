@@ -275,9 +275,7 @@ void publish_and_log_irk(IRKCaptureComponent* self, const ble_addr_t& peer_id_ad
   bool is_repair = false;
   {
     MutexGuard lock(self->state_mutex_);
-    if (self->capture_cancelled_locked_(connection_generation) ||
-        self->capture_predates_clear_locked_(connection_generation))
-      return;
+    if (self->capture_cancelled_locked_(connection_generation)) return;
 
     force_pairing_publish = origin == CaptureOrigin::FRESH || origin == CaptureOrigin::REPAIR;
     is_repair = origin == CaptureOrigin::REPAIR;
@@ -416,9 +414,6 @@ BondClearResult IRKCaptureComponent::request_bond_clear() {
       entry.label.clear();
     }
     history_changed_locked_();
-    // A delayed read may already hold a key from before this clear. A link that
-    // is still up is different: the clear reports busy and its capture counts.
-    history_cleared_generation_ = connected_ ? connection_generation_ - 1 : connection_generation_;
     if (bond_clear_pending_) return bond_clear_result_;
     if (++bond_clear_result_.operation_id == 0) ++bond_clear_result_.operation_id;
     bond_clear_result_.history_cleared = true;
