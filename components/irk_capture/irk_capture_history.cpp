@@ -499,13 +499,13 @@ void IRKCaptureComponent::handle_forget_bonds_() {
   uint32_t operation_id;
   uint32_t host_generation;
   BondClearState state = BondClearState::BUSY;
-  std::string reason = "Bluetooth maintenance is busy; retry once idle.";
   {
     MutexGuard lock(state_mutex_);
     if (!bond_clear_pending_) return;  // Duplicate wake-up, reset, or other maintenance work.
     operation_id = bond_clear_result_.operation_id;
     host_generation = bond_clear_host_generation_;
   }
+  std::string reason = "Bluetooth maintenance is busy; retry once idle.";
   // Call only while holding state_mutex_. A reset may cancel this request and
   // a new one may start while an unlocked BLE/store operation is returning.
   const auto still_current = [&]() {
