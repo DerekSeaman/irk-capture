@@ -71,9 +71,9 @@ When your Apple or Android device pairs with the ESP32:
 ## Requirements
 
 - **ESP32 board** with Bluetooth and Wi-Fi support (any variant: ESP32, ESP32-C3, ESP32-C6, ESP32-S3, etc.)
-- **ESP-IDF framework**, 5.x or 6.x (required - this component does NOT support Arduino framework)
-- **ESPHome** 2026.9.0 or newer (the oldest version the build tests use) - Tested with 2026.11.2
-- **Home Assistant** (optional, but recommended for using the captured IRK with Private BLE Device integration)
+- **ESP-IDF framework**, 6.x preferred (tested with 6.1.1); 5.x still supported (required - this component does NOT support Arduino framework)
+- **ESPHome** 2026.12 or newer (required) - Tested with 2026.12.1. Use 2026.11.3 or newer if you can: it fixes [critical vulnerabilities in ESPHome Device Builder](https://esphome.io/blog/2026/12/11/critical-security-update-in-esphome-2026-11-3/). Device firmware isn't affected
+- **Home Assistant** (optional, but recommended for using the captured IRK with Private BLE Device integration). Before you build with ESPHome 2026.12 or newer, update Home Assistant to 2026.9.0 or newer; an older version removes and recreates all of the device's entities
 - **ESPHome Device Builder** (optional, but makes managing ESPHome devices in Home Assistant easier)
 
 ## Installation Instructions
@@ -227,6 +227,7 @@ After flashing and connecting to Home Assistant, the following entities will be 
 | **MAC** | Text Sensor | ESP32 Wi-Fi MAC address (diagnostic) |
 | **SSID** | Text Sensor | Connected Wi-Fi network name (diagnostic) |
 | **Uptime** | Sensor | Device uptime (diagnostic) |
+| **Wi-Fi Channel** | Sensor | Channel of the connected Wi-Fi access point (diagnostic) |
 | **Wi-Fi Disconnects (since boot)** | Sensor | Number of Wi-Fi disconnections since boot (diagnostic) |
 | **Wi-Fi Signal** | Sensor | Wi-Fi signal strength in dBm (diagnostic) |
 
