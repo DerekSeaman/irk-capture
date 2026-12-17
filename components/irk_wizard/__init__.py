@@ -89,7 +89,9 @@ CONFIG_SCHEMA = cv.All(
             # a phone's rotating BLE address, and an open device on the LAN is
             # reachable by anything else on it, including a page in a browser.
             cv.Required(CONF_USERNAME): validate_credential,
-            cv.Required(CONF_PASSWORD): validate_credential,
+            # sensitive: ESPHome 2026.12 no longer hides values by key name, so
+            # `esphome config` would print a password written inline.
+            cv.Required(CONF_PASSWORD): cv.sensitive(validate_credential),
         }
     ).extend(cv.COMPONENT_SCHEMA),
     validate_auth_config,
