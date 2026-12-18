@@ -333,7 +333,7 @@ jobs:
         # the IRK check uses. The minimum ESPHome keeps its own default IDF.
         include:
           - name: minimum / ESP32
-            esphome: esphome==2026.9.0
+            esphome: esphome==2026.12.0
             idf: recommended
             board: esp32dev
             variant: esp32
@@ -509,7 +509,7 @@ jobs:
           - name: shipped packages
             esphome: esphome
           - name: minimum / shipped packages
-            esphome: esphome==2026.9.0
+            esphome: esphome==2026.12.0
     steps:
       - name: Checkout Code
         uses: actions/checkout@v5

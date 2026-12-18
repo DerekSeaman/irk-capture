@@ -57,9 +57,6 @@ wifi:
   reboot_timeout: 10min
   ap:
     ap_timeout: 120s
-  on_connect:
-    then:
-      - component.update: wifi_channel_sensor
   on_disconnect:
     then:
       - lambda: |-
@@ -200,19 +197,14 @@ sensor:
     lambda: |-
       return id(_wifi_disconnects_since_boot);
 
-  # ESPHome 2026.12 adds a wifi_info channel sensor, but this package supports
-  # 2026.9.0, where that option does not exist. A device YAML or another package
-  # that defines its own "Wi-Fi Channel" sensor must drop it: names must be unique.
-  - platform: template
-    name: "Wi-Fi Channel"
-    id: wifi_channel_sensor
-    entity_category: diagnostic
-    accuracy_decimals: 0
-    update_interval: 60s
-    lambda: |-
-      if (!wifi::global_wifi_component->is_connected()) return NAN;
-      const int32_t channel = wifi::global_wifi_component->get_wifi_channel();
-      return channel > 0 ? static_cast<float>(channel) : NAN;
+  # Built-in Wi-Fi channel sensor (ESPHome 2026.12). It updates when the ESP32
+  # connects or roams, not on a timer. A device YAML or another package that defines
+  # its own "Wi-Fi Channel" sensor must drop it: names must be unique.
+  - platform: wifi_info
+    channel:
+      name: "Wi-Fi Channel"
+      id: wifi_channel_sensor
+      entity_category: diagnostic
 
 globals:
   - id: _wifi_disconnects_since_boot
