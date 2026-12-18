@@ -72,7 +72,7 @@ When your Apple or Android device pairs with the ESP32:
 
 - **ESP32 board** with Bluetooth and Wi-Fi support (any variant: ESP32, ESP32-C3, ESP32-C6, ESP32-S3, etc.)
 - **ESP-IDF framework**, 6.x preferred (tested with 6.1.1); 5.x still supported (required - this component does NOT support Arduino framework)
-- **ESPHome** 2026.12 or newer (required) - Tested with 2026.12.1. Use 2026.11.3 or newer if you can: it fixes [critical vulnerabilities in ESPHome Device Builder](https://esphome.io/blog/2026/12/11/critical-security-update-in-esphome-2026-11-3/). Device firmware isn't affected
+- **ESPHome** 2026.12 or newer (required) - Tested with 2026.12.1.
 - **Home Assistant** (optional, but recommended for using the captured IRK with Private BLE Device integration). Before you build with ESPHome 2026.12 or newer, update Home Assistant to 2026.9.0 or newer; an older version removes and recreates all of the device's entities
 - **ESPHome Device Builder** (optional, but makes managing ESPHome devices in Home Assistant easier)
 
