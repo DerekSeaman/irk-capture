@@ -425,7 +425,8 @@ void IRKCaptureComponent::setup_ble() {
       g_irk_instance->host_wait_log_time_ = 0;
     }
     if (g_irk_instance->identity_refresh_result_.state == IdentityRefreshState::PENDING) {
-      if (!g_irk_instance->previous_name_.saved) {
+      // A newer refresh outranks a rename: its generated name is lost here.
+      if (!g_irk_instance->previous_name_.saved || g_irk_instance->identity_refresh_pending_) {
         g_irk_instance->identity_refresh_result_.state = IdentityRefreshState::FAILED;
       } else if (!g_irk_instance->mac_rotation_prepared_) {
         // A rename still finishes: the next start sets a new address and

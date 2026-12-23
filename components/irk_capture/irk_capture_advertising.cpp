@@ -137,6 +137,7 @@ void IRKCaptureComponent::start_advertising(bool host_task) {
         random_address_ready_ = rc == 0;
         if (rc == 0) {
           commit_generated_name_(rnd);
+          previous_name_ = {};
           // Only a rename that a host reset interrupted is still pending here.
           if (identity_refresh_result_.state == IdentityRefreshState::PENDING)
             finish_identity_change_locked_();
