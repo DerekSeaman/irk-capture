@@ -121,7 +121,7 @@ PublishDecision IRKCaptureComponent::record_observation_locked_(
       decision.reconnect_count = entry.reconnect_count;
 
       // Count reconnecting connections, not the number of extraction paths.
-      if (entry.reconnect_count > 5) {
+      if (entry.reconnect_count > PublishDecision::MAX_RECONNECTS) {
         decision.reason = Reason::RECONNECT_LIMIT;
         decision.limit_just_reached = !entry.reconnect_limit_reported;
         entry.reconnect_limit_reported = true;
@@ -175,6 +175,7 @@ void IRKCaptureComponent::restore_capture_history_(IRKCacheEntry& entry,
   // A genuine re-pair can rename a visible entry. Preserve the existing
   // name when the user did not supply a replacement.
   entry.in_history = true;
+  if (++label_slot_ == 0) label_slot_ = 1;
   if (!next_capture_label_.empty()) {
     entry.label = next_capture_label_;
     out_decision.label = next_capture_label_;
@@ -208,11 +209,13 @@ static void log_publish_decision(const PublishDecision& decision, const std::str
       // Debug level so every bonded reconnect explains itself: without this
       // line a skipped republish leaves no trace, and the reconnect count in
       // the next "Re-publishing" line appears to jump.
-      ESP_LOGD(TAG, "Bonded reconnect (%u/5): IRK published %" PRIu32 " ms ago; not republishing",
-               decision.reconnect_count, decision.since_published_ms);
+      ESP_LOGD(TAG, "Bonded reconnect (%u/%u): IRK published %" PRIu32 " ms ago; not republishing",
+               decision.reconnect_count, PublishDecision::MAX_RECONNECTS,
+               decision.since_published_ms);
       break;
     case Reason::RECONNECT:
-      ESP_LOGI(TAG, "Re-publishing IRK after bonded reconnect (%u/5)", decision.reconnect_count);
+      ESP_LOGI(TAG, "Re-publishing IRK after bonded reconnect (%u/%u)", decision.reconnect_count,
+               PublishDecision::MAX_RECONNECTS);
       break;
     case Reason::NEW_DEVICE:
       if (decision.evicted_oldest) {
@@ -400,11 +403,6 @@ void IRKCaptureComponent::forget_all_bonds() {
   request_bond_clear();
 }
 
-BondClearResult IRKCaptureComponent::get_bond_clear_result() {
-  MutexGuard lock(state_mutex_);
-  return bond_clear_result_;
-}
-
 void IRKCaptureComponent::clear_history_locked_() {
   for (auto& entry : irk_cache_) {
     entry.in_history = false;
@@ -584,17 +582,6 @@ void IRKCaptureComponent::handle_forget_bonds_() {
     return;
   }
   start_advertising(true);
-}
-
-std::string IRKCaptureComponent::build_history_json() {
-  // Copy the cache under the mutex, then format JSON outside it — string
-  // building is comparatively slow and must not block the NimBLE task.
-  std::vector<IRKCacheEntry> cache_copy;
-  {
-    MutexGuard lock(state_mutex_);
-    cache_copy = visible_history_locked_();
-  }
-  return format_history_json_(cache_copy);
 }
 
 std::vector<IRKCaptureComponent::IRKCacheEntry> IRKCaptureComponent::visible_history_locked_()

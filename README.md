@@ -72,7 +72,7 @@ When your Apple or Android device pairs with the ESP32:
 
 - **ESP32 board** with Bluetooth and Wi-Fi support (any variant: ESP32, ESP32-C3, ESP32-C6, ESP32-S3, etc.)
 - **ESP-IDF framework**, 6.x preferred (tested with 6.1.1); 5.x still supported (required - this component does NOT support Arduino framework)
-- **ESPHome** 2026.12 or newer (required) - Tested with 2026.12.1.
+- **ESPHome** 2026.12 or newer (required) - Tested with 2026.12.2.
 - **Home Assistant** (optional, but recommended for using the captured IRK with Private BLE Device integration). Before you build with ESPHome 2026.12 or newer, update Home Assistant to 2026.9.0 or newer; an older version removes and recreates all of the device's entities
 - **ESPHome Device Builder** (optional, but makes managing ESPHome devices in Home Assistant easier)
 
@@ -91,7 +91,11 @@ ESPHome Device Builder pulls the package and component from the `main` branch, s
 
 ![Device YAML Configuration](docs/YAML-screenshot.jpg)
 
-Here's the same thing as plain, copyable YAML — a generic ESPHome Device Builder device with the **packages:** section added at the bottom (replace the placeholder key/passwords with your own device's values):
+Here's the same thing as plain, copyable YAML — a generic ESPHome Device Builder device with the **packages:** section added at the bottom. It reads its passwords from your ESPHome Builder Secrets registry, and won't compile until all four of these exist:
+
+- `wifi_ssid` and `wifi_password`: your Wi-Fi network
+- `api_encryption_key`: a key for this device. ESPHome Device Builder generates one when you create a device, or run `openssl rand -base64 32`. It also protects wireless updates
+- `ap_password`: a password you choose for the fallback hotspot, at least 8 characters. Anyone who joins that hotspot can install firmware on the ESP32, so don't use an easy one
 
 ```yaml
 # Board: Seeed XIAO ESP32C3 (Seeed Studio)
@@ -111,7 +115,7 @@ logger:
 
 api:
   encryption:
-    key: "UkVQTEFDRS1XSVRILVlPVVItT1dOLTMyQi1LRVkhISE="
+    key: !secret api_encryption_key
 
 ota:
   - platform: esphome
@@ -122,7 +126,7 @@ wifi:
   password: !secret wifi_password
   ap:
     ssid: test Fallback Hotspot
-    password: "CHANGE_ME_AP_PASSWORD"
+    password: !secret ap_password
 
 captive_portal:
 
@@ -146,7 +150,7 @@ and diagnostics package as a second `packages:` entry alongside the one above:
 
 ### Full Example: Seeed XIAO ESP32-C3
 
-Here's a complete device YAML for the Seeed XIAO ESP32-C3, combining the generic device config above with **both** `packages:` entries — the main IRK Capture package and the C3-specific hardware/diagnostics package (replace the placeholder key/passwords with your own device's values):
+Here's a complete device YAML for the Seeed XIAO ESP32-C3, combining the generic device config above with **both** `packages:` entries — the main IRK Capture package and the C3-specific hardware/diagnostics package. It uses the same four secrets as the generic example:
 
 ```yaml
 # Board: Seeed XIAO ESP32C3 (Seeed Studio)
@@ -166,7 +170,7 @@ logger:
 
 api:
   encryption:
-    key: "UkVQTEFDRS1XSVRILVlPVVItT1dOLTMyQi1LRVkhISE="
+    key: !secret api_encryption_key
 
 ota:
   - platform: esphome
@@ -177,7 +181,7 @@ wifi:
   password: !secret wifi_password
   ap:
     ssid: test Fallback Hotspot
-    password: "CHANGE_ME_AP_PASSWORD"
+    password: !secret ap_password
 
 captive_portal:
 
@@ -387,7 +391,7 @@ The package also adds the **Stop Advertising After Capture** entity. When it's O
 
 **Clear Pairings** clears the session history and reports when stored pairings have actually been removed. The wizard waits for that result before it lets you start pairing. If a device is connected or Bluetooth is busy, follow the displayed retry instructions; clearing the history alone does not mean the pairings were removed. It doesn't reset the capture limit or clear the last IRK from the sensors.
 
-When pairing, look for the Bluetooth name shown in the wizard. It shows the name the ESP32 is currently advertising. The Keyboard profile starts as **Logitech K380**. Renaming the device uses your chosen name, while **Refresh BLE Identity** generates a name such as `IRK HR 7F3A` (Heart Sensor) or `IRK KB 7F3A` (Keyboard). These changes last until the next reboot.
+When pairing, look for the Bluetooth name shown in the wizard. It shows the name the ESP32 uses whenever advertising is on. The Keyboard profile starts as **Logitech K380**. Renaming the device uses your chosen name, while **Refresh BLE Identity** generates a name such as `IRK HR 7F3A` (Heart Sensor) or `IRK KB 7F3A` (Keyboard). These changes last until the next reboot.
 
 ![IRK Wizard steps 1 through 5](docs/wizard-2.jpg)
 
@@ -395,7 +399,7 @@ When pairing, look for the Bluetooth name shown in the wizard. It shows the name
 
 This ESPHome IRK capture component has been successfully tested with:
 
-- **ESP32 boards:** ESP32-C6 with ESPHome 2026.10.2
+- **ESP32 boards:** ESP32-C6
 
 - **Apple OS 26 and 27 family:**
   - iPhone 17 Pro, iPhone 18 Pro
@@ -507,6 +511,8 @@ The log also says which kind of address the device connected from. A device on a
 - If that still fails, power cycle your phone/watch/tablet, power cycle your ESP32, press Refresh BLE Identity again, and try pairing again
 
 ### Upgrading to a New Version
+
+If your device YAML still has the API key starting with `UkVQTEFD` or the hotspot password `CHANGE_ME_AP_PASSWORD` from an earlier README example, replace each one you still use, because anyone can read them. A key or password that is already private can stay. A new API key needs one install over USB; the [v1.8.2 release notes](RELEASE_NOTES_v1.8.2.md#upgrading) have the steps.
 
 When upgrading IRK Capture to a new version, always perform a clean build to ensure all component changes are fully compiled:
 

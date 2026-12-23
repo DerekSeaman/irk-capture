@@ -110,6 +110,9 @@ def validate_continuous_mode_config(config):
 
 
 CONFIG_SCHEMA = cv.All(
+    # Also covers installs without the base package. Keep in step with its
+    # min_version.
+    cv.require_esphome_version(2026, 12, 0),
     cv.Schema(
         {
             cv.GenerateID(): cv.declare_id(IRKCaptureComponent),
@@ -153,13 +156,10 @@ async def to_code(config):
             conf,
         )
 
-    # ESPHome 2026.9+ excludes built-in ESP-IDF components unless requested;
+    # ESPHome excludes built-in ESP-IDF components unless requested;
     # the sdkconfig options below enable NimBLE but do not pull "bt" back into
     # the build (leaving host/ble_gap.h missing).
-    if hasattr(esp32, "request_bluetooth"):
-        esp32.request_bluetooth()
-    elif hasattr(esp32, "include_builtin_idf_component"):
-        esp32.include_builtin_idf_component("bt")
+    esp32.request_bluetooth()
 
     # NimBLE / Bluetooth sdkconfig — SINGLE SOURCE OF TRUTH.
     # These are applied after the esp32 platform processes the user's YAML
@@ -185,6 +185,26 @@ async def to_code(config):
     # The C++ state machine intentionally owns one connection handle and one
     # pairing session. Enforce that invariant in NimBLE as well.
     esp32.add_idf_sdkconfig_option("CONFIG_BT_NIMBLE_MAX_CONNECTIONS", 1)
+    # Defaults to on for every supported chip except the original ESP32. When a
+    # link fails to establish, NimBLE then restarts advertising by itself without
+    # reporting an event: it ignores an OFF request and reads the advertised name
+    # from a stack buffer that no longer exists. With it off, NimBLE reports a
+    # failed CONNECT and the component restarts advertising itself.
+    esp32.add_idf_sdkconfig_option("CONFIG_BT_NIMBLE_ENABLE_CONN_REATTEMPT", False)
+    # Only legacy advertising and a 1M link are used, so leave out Bluetooth 5
+    # and the direct test mode. On the C3 and S3 the controller has switches of
+    # its own for scanning and test mode. Together these save about 30 KB of
+    # flash and 8 KB of static RAM on a C3 (25 KB and 7 KB on an S3).
+    # Keep CONFIG_BT_CTRL_BLE_MASTER on: ESP-IDF advises against connectable
+    # advertising without it, despite its name.
+    esp32.add_idf_sdkconfig_option("CONFIG_BT_NIMBLE_50_FEATURE_SUPPORT", False)
+    esp32.add_idf_sdkconfig_option("CONFIG_BT_NIMBLE_DTM_MODE_TEST", False)
+    if esp32.get_esp32_variant() in (
+        esp32.VARIANT_ESP32C3,
+        esp32.VARIANT_ESP32S3,
+    ):
+        esp32.add_idf_sdkconfig_option("CONFIG_BT_CTRL_BLE_SCAN", False)
+        esp32.add_idf_sdkconfig_option("CONFIG_BT_CTRL_DTM_ENABLE", False)
 
     # Above the 4096-byte default: ESP_LOG calls in GAP callbacks are
     # stack-heavy and need extra headroom under DEBUG logging.

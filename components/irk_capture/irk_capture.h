@@ -12,6 +12,7 @@
 #include "esphome/components/text_sensor/text_sensor.h"
 #include "esphome/core/automation.h"
 #include "esphome/core/component.h"
+#include "ble_profile.h"
 #include "identity_name.h"
 
 // ESP32-only component - requires Bluetooth hardware
@@ -31,7 +32,7 @@
 #include "rpa_check.h"
 #else
 #error \
-    "IRK Capture component requires ESP32 platform with Bluetooth support (ESP32/ESP32-C3/ESP32-S3/ESP32-C6)"
+    "IRK Capture component requires ESP32 platform with Bluetooth support (ESP32/ESP32-C3/ESP32-C5/ESP32-C6/ESP32-S3)"
 #endif
 
 namespace esphome {
@@ -96,12 +97,6 @@ struct IdentityRefreshResult {
   uint32_t operation_id { 0 };
   IdentityRefreshState state { IdentityRefreshState::IDLE };
   std::string cleanup_reason;
-};
-
-// BLE advertising profile options
-enum class BLEProfile : uint8_t {
-  HEART_SENSOR = 0,  // Heart Rate Sensor
-  KEYBOARD = 1,      // Logitech K380 Keyboard
 };
 
 // Select for BLE profile
@@ -206,6 +201,7 @@ enum class BondRead : uint8_t { NO_BOND, READ_ERROR, IRK, NO_IRK, INVALID_IRK };
 struct LabelUpdateResult {
   bool accepted { false };
   std::string stored_label;
+  bool stale { false };  // Refused: a capture finished since the label was typed.
 };
 
 // Last successful genuine capture, retained after transient status and entity
@@ -216,7 +212,7 @@ struct CaptureResult {
   std::string irk;
   std::string device_mac;
   IrkCheck verification { IrkCheck::UNCHECKED };
-  // The connection that produced this result. In the baseline begin_capture()
+  // The connection that produced this result. In the baseline arm_capture()
   // returns, it is instead the newest connection when the capture started: a
   // result from that connection or an earlier one belongs to an earlier run.
   uint32_t connection_generation { 0 };
@@ -225,6 +221,8 @@ struct CaptureResult {
 // What record_observation_locked_() decided and why. Filled in under state_mutex_ and
 // logged by the caller once the lock is released.
 struct PublishDecision {
+  // Bonded reconnects of one device before advertising is held off.
+  static constexpr uint16_t MAX_RECONNECTS = 5;
   enum class Reason : uint8_t {
     DUPLICATE_PATH,    // Another read path already handled this connection
     STALE_CONNECTION,  // Delayed read from a connection older than the latest seen
@@ -269,6 +267,7 @@ struct SessionState {
 // read under one lock so they agree with each other.
 struct LiveControls {
   std::string next_capture_label;
+  uint32_t label_slot { 0 };  // See label_slot_.
   BLEProfile profile { BLEProfile::KEYBOARD };
   bool advertising_requested { false };
   bool stop_after_capture { false };
@@ -345,7 +344,6 @@ class IRKCaptureComponent : public Component {
     if (sw) sw->set_parent(this);
   }
   void set_refresh_identity_button(IRKCaptureButton* btn) {
-    refresh_identity_button_ = btn;
     if (btn) btn->set_parent(this);
   }
   void set_ble_name_text(IRKCaptureText* txt) {
@@ -360,7 +358,6 @@ class IRKCaptureComponent : public Component {
     status_sensor_ = sensor;
   }
   void set_forget_bonds_button(IRKCaptureForgetBondsButton* btn) {
-    forget_bonds_button_ = btn;
     if (btn) btn->set_parent(this);
   }
   void set_stop_after_capture_switch(IRKCaptureStopAfterCaptureSwitch* sw) {
@@ -392,16 +389,12 @@ class IRKCaptureComponent : public Component {
   bool stop_advertising(bool host_task = false, uint32_t hold_off = 0);
   void set_advertising_requested(bool requested);
   CaptureResult get_capture_result();
-  // Main-task wizard action: claim a baseline and request advertising in the
-  // same state transaction, then let the normal BLE start gates run. It is
-  // arm_capture() followed by start_advertising().
-  CaptureResult begin_capture();
-  // The state transaction alone: takes only state_mutex_ and makes no direct
-  // BLE call, so a caller may hold its own lock across it (the wizard holds
-  // snapshot_mutex_, giving the order snapshot_mutex_ -> state_mutex_). It
-  // cancels any connection already up and queues its disconnect with
-  // terminate_bounded_(), which only notifies the BLE worker task.
-  // Follow it with start_advertising() once that lock is released.
+  // Claims a baseline and requests advertising in one state transaction. Takes
+  // only state_mutex_ and makes no direct BLE call, so a caller may hold its own
+  // lock across it (the wizard holds snapshot_mutex_, giving the order
+  // snapshot_mutex_ -> state_mutex_). It cancels any connection already up and
+  // queues its disconnect with terminate_bounded_(), which only notifies the BLE
+  // worker task. Follow it with start_advertising() once that lock is released.
   CaptureResult arm_capture();
   // Wizard cancellation can run on the HTTP task. BLE termination is queued
   // on the host task and the wizard defers the advertising stop to the main task.
@@ -426,7 +419,6 @@ class IRKCaptureComponent : public Component {
   // Wizard-facing runtime controls and session snapshots.
   void set_stop_after_capture(bool enabled);
   bool get_stop_after_capture();
-  std::string get_next_capture_label();
   // Longest capture label kept. text.py and irk_wizard/__init__.py parse this
   // declaration, so the Home Assistant entity and the wizard's inputs enforce
   // the same limit.
@@ -434,17 +426,16 @@ class IRKCaptureComponent : public Component {
   // Sanitizes, trims, stores, and returns the label for the next device added
   // or restored to visible history (consumed once). A visible device paired
   // again, or whose key changed, takes it too, replacing its old label. Keeps
-  // [A-Za-z0-9 _-'] up to CAPTURE_LABEL_MAX_LEN chars; "" clears it;
-  // unusable/space-only text is rejected and the current label kept.
-  LabelUpdateResult set_next_capture_label(const std::string& value);
+  // [A-Za-z0-9 _-'] up to CAPTURE_LABEL_MAX_LEN chars, storing a curly
+  // apostrophe (U+2019) as a plain one; "" clears it; unusable/space-only
+  // text is rejected and the current label kept. With expected_slot, a label
+  // meant for a capture that has already finished is refused too.
+  LabelUpdateResult set_next_capture_label(const std::string& value,
+                                           const uint32_t* expected_slot = nullptr);
   // Clears visible history, retaining deduplication/capture accounting. The
   // NimBLE task clears stored bonds only when no peer is connected.
   void forget_all_bonds();
   BondClearResult request_bond_clear();
-  BondClearResult get_bond_clear_result();
-  // Session captures as JSON [{mac, irk, label, reconnects, verification}].
-  // Served over HTTP rather than an HA entity (HA caps entity states at 255 chars).
-  std::string build_history_json();
   // Thread-safe snapshot for a status page, including visible capture history
   // JSON. Pass the history_version of the last state taken to skip copying and
   // reformatting a history that has not changed since; 0 always builds it.
@@ -461,11 +452,21 @@ class IRKCaptureComponent : public Component {
   // A generated name follows subsequent address changes, including host
   // recovery. An accepted manual name leaves this mode, even if unchanged.
   bool generated_name_active_ { false };
-  // Same-value manual accepts supersede older GAP writes without another rotation.
+  // Bumped by every accepted manual name, even an unchanged one, so an older
+  // rename still in progress is rejected.
   uint32_t ble_name_generation_ { 0 };
   // Set when a custom or generated name overrides the Keyboard default
   // ("Logitech K380"); resets on reboot or when "Logitech K380" is re-applied.
   bool keyboard_name_custom_ { false };
+  // The name in use before a rename whose address change has not finished.
+  // abort_rotation_locked_() puts it back; finish_identity_change_locked_()
+  // drops it, which after a host reset happens when advertising next starts.
+  struct PreviousName {
+    bool saved { false };
+    std::string name;
+    bool generated { false };
+    bool keyboard_custom { false };
+  } previous_name_;
   std::string manufacturer_name_ { "ESP32" };  // BLE Device Info manufacturer
   bool continuous_mode_ { true };              // Keep advertising after captures
   uint8_t max_captures_ { 10 };                // Max unique devices (0=unlimited)
@@ -474,7 +475,6 @@ class IRKCaptureComponent : public Component {
   text_sensor::TextSensor* irk_check_sensor_ { nullptr };
   text_sensor::TextSensor* effective_mac_sensor_ { nullptr };
   IRKCaptureSwitch* advertising_switch_ { nullptr };
-  IRKCaptureButton* refresh_identity_button_ { nullptr };
   IRKCaptureText* ble_name_text_ { nullptr };
   IRKCaptureSelect* ble_profile_select_ { nullptr };
   // The profile this boot registered in GATT and advertises. A change takes
@@ -667,13 +667,14 @@ class IRKCaptureComponent : public Component {
   bool bond_clear_pending_ { false };
   uint32_t bond_clear_host_generation_ { 0 };
   BondClearResult bond_clear_result_;
-  // Deferred disconnects (post-capture and MAC rotation) run on the host task
-  // so handle reuse cannot interleave with the generation check.
+  // Deferred disconnects (after a result, a cancelled or restarted capture, or
+  // a MAC rotation) run on the host task so handle reuse cannot interleave with
+  // the generation check.
   uint16_t pending_terminate_handle_ { BLE_HS_CONN_HANDLE_NONE };
   uint32_t pending_terminate_generation_ { 0 };
   const char* pending_terminate_context_ { nullptr };  // String literal only
   bool pending_terminate_for_rotation_ { false };
-  uint8_t pending_terminate_retries_ { 0 };      // Failed attempts of a rotation disconnect
+  uint8_t pending_terminate_retries_ { 0 };      // Failed attempts of the queued disconnect
   uint32_t pending_terminate_retry_time_ { 0 };  // Earliest retry after a transient failure
   bool pending_terminate_busy_logged_ { false };
   // A link nothing tracks (a failed CONNECT left up, or a second connection)
@@ -690,7 +691,6 @@ class IRKCaptureComponent : public Component {
   // Wizard-facing session state (see README). The entity pointers are set
   // once before setup(); the rest is protected by state_mutex_ unless noted.
   text_sensor::TextSensor* status_sensor_ { nullptr };
-  IRKCaptureForgetBondsButton* forget_bonds_button_ { nullptr };
   IRKCaptureStopAfterCaptureSwitch* stop_after_capture_switch_ { nullptr };
   IRKCaptureLabelText* next_capture_label_text_ { nullptr };
 
@@ -698,6 +698,10 @@ class IRKCaptureComponent : public Component {
   bool stop_after_capture_ { false };
   // Consumed by the next genuine capture, including a re-pair.
   std::string next_capture_label_;
+  // Names the capture the next label is for. Advances with every genuine
+  // capture, labeled or not, so a label saved late cannot reach the next device.
+  // setup() picks a random start, which also refuses one typed before a reboot.
+  uint32_t label_slot_ { 1 };
   // Caller holds state_mutex_. Clears the label and stages the same for its
   // entity, which would otherwise keep showing a label that is no longer armed.
   void consume_capture_label_() {
@@ -838,6 +842,7 @@ class IRKCaptureComponent : public Component {
   // Caller holds state_mutex_.
   bool rotation_current_locked_(uint32_t generation, bool require_idle_link = true) const;
   void abort_rotation_locked_();
+  void finish_identity_change_locked_();
   bool adv_start_current_locked_(uint32_t host_generation, uint32_t rotation_generation) const;
   void handle_advertising_failure_(int rc, uint32_t host_generation, const char* operation);
 
@@ -885,6 +890,8 @@ class IRKCaptureComponent : public Component {
                                 bool stop_after_result, IrkCheck check);
   // Caller holds state_mutex_.
   void restore_capture_history_(IRKCacheEntry& entry, PublishDecision& out_decision);
+  // Session captures as JSON [{mac, irk, label, reconnects, verification}].
+  // Served over HTTP rather than an HA entity (HA caps entity states at 255 chars).
   static std::string format_history_json_(const std::vector<IRKCacheEntry>& cache);
   // Caller holds state_mutex_. Hides every row and discards earlier pairings.
   void clear_history_locked_();

@@ -66,7 +66,7 @@ struct WizardSnapshot {
   // or a name set by a rename or identity refresh.
   std::string advertised_name;
   std::string next_capture_label;
-  std::string profile { "Heart Sensor" };
+  std::string profile { irk_capture::HEART_SENSOR_PROFILE_NAME };
   bool advertising { false };
   bool stop_after_capture { false };
   irk_capture::CaptureResult capture_result;
@@ -105,7 +105,7 @@ class IRKWizardComponent : public Component {
   // Switches the BLE profile, which reboots the device. Callable from any
   // task; set_ble_profile() publishes entities directly, so the call itself
   // is deferred to the main loop.
-  void set_profile(bool keyboard);
+  void set_profile(irk_capture::BLEProfile requested);
   // Reserve before acknowledging a change; retain the reservation until reboot
   // or a failed save so another HTTP request cannot overtake deferred work.
   bool try_begin_profile_change() {

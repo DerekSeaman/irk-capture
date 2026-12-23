@@ -135,7 +135,13 @@ void IRKCaptureComponent::start_advertising(bool host_task) {
             rotation_generation != mac_rotation_generation_ || !host_synced_)
           return;
         random_address_ready_ = rc == 0;
-        if (rc == 0) commit_generated_name_(rnd);
+        if (rc == 0) {
+          commit_generated_name_(rnd);
+          previous_name_ = {};
+          // Only a rename that a host reset interrupted is still pending here.
+          if (identity_refresh_result_.state == IdentityRefreshState::PENDING)
+            finish_identity_change_locked_();
+        }
       }
       address_initialized = rc == 0;
     }
@@ -152,7 +158,7 @@ void IRKCaptureComponent::start_advertising(bool host_task) {
     struct ble_hs_adv_fields fields {};
     struct ble_hs_adv_fields rsp_fields {};
     const bool use_scan_response = current_profile == BLEProfile::KEYBOARD;
-    profile_name = use_scan_response ? "Keyboard" : "Heart Sensor";
+    profile_name = ble_profile_name(current_profile);
     build_adv_fields(current_profile, name_copy, fields, rsp_fields);
 
     if (rc == 0) {
@@ -405,14 +411,6 @@ void IRKCaptureComponent::set_advertising_requested(bool requested) {
 CaptureResult IRKCaptureComponent::get_capture_result() {
   MutexGuard lock(state_mutex_);
   return capture_result_;
-}
-
-CaptureResult IRKCaptureComponent::begin_capture() {
-  const CaptureResult baseline = arm_capture();
-  // A capture between this transaction and the BLE call can request OFF.
-  // start_advertising() rechecks intent so one-shot auto-stop still wins.
-  start_advertising();
-  return baseline;
 }
 
 CaptureResult IRKCaptureComponent::arm_capture() {

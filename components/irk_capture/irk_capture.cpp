@@ -11,7 +11,7 @@
 namespace esphome {
 namespace irk_capture {
 
-static constexpr char VERSION[] = "1.8.1";
+static constexpr char VERSION[] = "1.8.2";
 
 //======================== Component lifecycle ========================
 
@@ -29,6 +29,9 @@ void IRKCaptureComponent::setup() {
   // commands need it, and refuse a zero boot identity.
   esp_fill_random(&capture_result_.boot_id, sizeof(capture_result_.boot_id));
   if (capture_result_.boot_id == 0) capture_result_.boot_id = 1;
+  // Random too, so a label typed before a reboot does not match by accident.
+  esp_fill_random(&label_slot_, sizeof(label_slot_));
+  if (label_slot_ == 0) label_slot_ = 1;
 
   state_mutex_ = xSemaphoreCreateMutex();
   if (!state_mutex_) {
@@ -70,8 +73,7 @@ void IRKCaptureComponent::setup() {
     } else {
       if (profile_val <= static_cast<uint8_t>(BLEProfile::KEYBOARD)) {
         ble_profile_ = static_cast<BLEProfile>(profile_val);
-        ESP_LOGI(TAG, "Loaded persisted BLE profile: %s",
-                 ble_profile_ == BLEProfile::KEYBOARD ? "Keyboard" : "Heart Sensor");
+        ESP_LOGI(TAG, "Loaded persisted BLE profile: %s", ble_profile_name(ble_profile_));
       } else {
         ESP_LOGW(TAG, "Invalid persisted profile value %u, using default", profile_val);
       }
@@ -134,8 +136,7 @@ void IRKCaptureComponent::setup() {
     ble_name_text_->publish_state(name);
   }
   if (ble_profile_select_) {
-    ble_profile_select_->publish_state(ble_profile_ == BLEProfile::KEYBOARD ? "Keyboard"
-                                                                            : "Heart Sensor");
+    ble_profile_select_->publish_state(ble_profile_name(ble_profile_));
   }
   if (advertising_switch_) {
     advertising_switch_->publish_state(is_advertising_requested());
@@ -169,8 +170,7 @@ void IRKCaptureComponent::dump_config() {
   }
 
   const char* effective_name = name_copy.c_str();
-  const char* profile_name =
-      (current_profile == BLEProfile::KEYBOARD) ? "Keyboard" : "Heart Sensor";
+  const char* profile_name = ble_profile_name(current_profile);
 
   // Single consolidated log line avoids UART buffer overflow without vTaskDelay
   // hacks
@@ -462,18 +462,20 @@ bool IRKCaptureComponent::get_stop_after_capture() {
   return stop_after_capture_;
 }
 
-std::string IRKCaptureComponent::get_next_capture_label() {
-  MutexGuard lock(state_mutex_);
-  return next_capture_label_;
-}
-
-LabelUpdateResult IRKCaptureComponent::set_next_capture_label(const std::string& value) {
+LabelUpdateResult IRKCaptureComponent::set_next_capture_label(const std::string& value,
+                                                              const uint32_t* expected_slot) {
   // Labels aren't advertised over the air, so they get a longer budget than
   // the 12-byte BLE-name cap, and an apostrophe for names like "Dave's iPhone".
-  // Everything kept is safe unescaped inside build_history_json()'s strings.
+  // Everything kept is safe unescaped inside format_history_json_()'s strings.
   std::string sanitized;
   sanitized.reserve(value.size());
-  for (char c : value) {
+  for (size_t i = 0; i < value.size(); i++) {
+    char c = value[i];
+    // Phone keyboards often type a curly apostrophe (U+2019); store the plain one.
+    if (value.compare(i, 3, "\xE2\x80\x99") == 0) {
+      c = '\'';
+      i += 2;
+    }
     if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == ' ' ||
         c == '-' || c == '_' || c == '\'') {
       sanitized += c;
@@ -507,6 +509,8 @@ LabelUpdateResult IRKCaptureComponent::set_next_capture_label(const std::string&
   }
   {
     MutexGuard lock(state_mutex_);
+    if (expected_slot != nullptr && *expected_slot != label_slot_)
+      return { false, next_capture_label_, true };
     next_capture_label_ = sanitized;
     pending_label_val_ = sanitized;
     pending_label_pub_ = true;
@@ -549,6 +553,7 @@ LiveControls IRKCaptureComponent::get_live_controls() {
   MutexGuard lock(state_mutex_);
   LiveControls controls;
   controls.next_capture_label = next_capture_label_;
+  controls.label_slot = label_slot_;
   controls.profile = selected_profile_();
   controls.advertising_requested = advertising_requested_;
   controls.stop_after_capture = stop_after_capture_;

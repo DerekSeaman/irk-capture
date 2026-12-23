@@ -69,20 +69,6 @@ inline bool is_json_content_type(const char* value) {
   return value[i] == '\0' || value[i] == ';';
 }
 
-// Parses "Keyboard" or "Heart Sensor"; rejects unknown values instead of
-// defaulting because a wrong profile switch triggers a reboot and loses the session.
-inline bool parse_profile_name(const std::string& name, bool& keyboard) {
-  if (name == "Keyboard") {
-    keyboard = true;
-    return true;
-  }
-  if (name == "Heart Sensor") {
-    keyboard = false;
-    return true;
-  }
-  return false;
-}
-
 // Slows down password guessing: after MAX_FAILURES bad attempts in a row,
 // everything is refused for LOCKOUT_MS. A success clears the count.
 struct AuthThrottle {

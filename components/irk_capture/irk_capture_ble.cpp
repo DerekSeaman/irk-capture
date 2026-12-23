@@ -418,10 +418,23 @@ void IRKCaptureComponent::setup_ble() {
     g_irk_instance->host_synced_ = false;
     MutexGuard lock(g_irk_instance->state_mutex_);
     g_irk_instance->host_generation_++;
-    g_irk_instance->host_wait_since_ = deadline_after(now_ms(), 0);
-    g_irk_instance->host_wait_log_time_ = 0;
+    // An unresponsive controller resets the host again about every 2 s. Keep the
+    // start of the stall, or report_host_stall_() would never reach its limits.
+    if (g_irk_instance->host_wait_since_ == 0) {
+      g_irk_instance->host_wait_since_ = deadline_after(now_ms(), 0);
+      g_irk_instance->host_wait_log_time_ = 0;
+    }
     if (g_irk_instance->identity_refresh_result_.state == IdentityRefreshState::PENDING) {
-      g_irk_instance->identity_refresh_result_.state = IdentityRefreshState::FAILED;
+      // A newer refresh outranks a rename: its generated name is lost here.
+      if (!g_irk_instance->previous_name_.saved || g_irk_instance->identity_refresh_pending_) {
+        g_irk_instance->identity_refresh_result_.state = IdentityRefreshState::FAILED;
+      } else if (!g_irk_instance->mac_rotation_prepared_) {
+        // A rename still finishes: the next start sets a new address and
+        // advertises the new name. Only the bond cleanup was missed.
+        g_irk_instance->mac_rotation_cleanup_failed_ = true;
+        g_irk_instance->identity_refresh_result_.cleanup_reason =
+            "Bluetooth restarted before old pairings were cleared. Press Forget All Bonds.";
+      }
     }
     g_irk_instance->random_address_ready_ = false;
     g_irk_instance->advertising_start_attempts_ = 0;
@@ -575,13 +588,13 @@ bool IRKCaptureComponent::register_gatt_services() {
 
   int rc;
   if (current_profile == BLEProfile::KEYBOARD) {
-    rc = register_svcs(gatt_svcs_keyboard, "Keyboard");
+    rc = register_svcs(gatt_svcs_keyboard, KEYBOARD_PROFILE_NAME);
     if (rc != 0) {
       ESP_LOGW(TAG,
                "Keyboard GATT registration failed; falling back to Heart "
                "Sensor profile "
                "to keep component operational");
-      rc = register_svcs(gatt_svcs_heart_sensor, "Heart Sensor");
+      rc = register_svcs(gatt_svcs_heart_sensor, HEART_SENSOR_PROFILE_NAME);
       if (rc == 0) {
         ESP_LOGW(TAG, "Keyboard->Heart Sensor fallback succeeded");
         // Persist fallback so next boot doesn't repeat the same failure path.
@@ -593,7 +606,7 @@ bool IRKCaptureComponent::register_gatt_services() {
       }
     }
   } else {
-    rc = register_svcs(gatt_svcs_heart_sensor, "Heart Sensor");
+    rc = register_svcs(gatt_svcs_heart_sensor, HEART_SENSOR_PROFILE_NAME);
   }
 
   if (rc != 0) {

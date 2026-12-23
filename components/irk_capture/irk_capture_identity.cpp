@@ -102,6 +102,21 @@ void IRKCaptureComponent::abort_rotation_locked_() {
   // rename the device if start_advertising() later initializes an address.
   identity_refresh_pending_ = false;
   identity_refresh_result_.state = IdentityRefreshState::FAILED;
+  if (previous_name_.saved) {
+    // The rename never reached the radio, so go back to the name still in use.
+    ble_name_ = previous_name_.name;
+    generated_name_active_ = previous_name_.generated;
+    keyboard_name_custom_ = previous_name_.keyboard_custom;
+    previous_name_ = {};
+    pending_ble_name_pub_ = true;
+  }
+}
+
+void IRKCaptureComponent::finish_identity_change_locked_() {
+  // Caller holds state_mutex_. A rename, if any, takes effect with the new address.
+  previous_name_ = {};
+  identity_refresh_result_.state = mac_rotation_cleanup_failed_ ? IdentityRefreshState::PARTIAL
+                                                                : IdentityRefreshState::SUCCEEDED;
 }
 
 void IRKCaptureComponent::finish_rotation_cleanup_locked_(const char* failure_reason) {
@@ -160,7 +175,9 @@ void IRKCaptureComponent::handle_rotation_cleanup_() {
 //     wait SETTLE_DELAY_MS,                                       or PARTIAL
 //     then ble_hs_id_set_rnd()   set_rnd fails (retries_<MAX)   backoff retry
 //                                set_rnd fails (retries_=MAX)   IDLE, FAILED
-//   any                          host reset                     IDLE, FAILED (if pending)
+//   any                          host reset                     IDLE, FAILED (if pending;
+//                                                               a rename finishes when
+//                                                               advertising next starts)
 //                                newer request                  REQUESTED or READY anew
 //
 // mac_rotation_retries_ counts stop attempts, then resets to 0 on prepare and
@@ -284,9 +301,7 @@ void IRKCaptureComponent::handle_mac_rotation_(uint32_t now) {
       mac_rotation_state_ = MacRotationState::IDLE;
       mac_rotation_retries_ = 0;
       mac_rotation_ready_time_ = 0;
-      identity_refresh_result_.state = mac_rotation_cleanup_failed_
-                                           ? IdentityRefreshState::PARTIAL
-                                           : IdentityRefreshState::SUCCEEDED;
+      finish_identity_change_locked_();
       commit_generated_name_(mac);
     } else {
       retries = ++mac_rotation_retries_;
@@ -365,6 +380,9 @@ bool IRKCaptureComponent::request_mac_rotation_(bool refresh_name, const NameCha
     identity_refresh_pending_ = refresh_name;
     if (accepted_name) {
       ble_name_generation_++;
+      // A rename that replaces an unfinished one keeps the name still in use.
+      if (!previous_name_.saved)
+        previous_name_ = { true, ble_name_, generated_name_active_, keyboard_name_custom_ };
       ble_name_ = *accepted_name;
       generated_name_active_ = false;
       if (ble_profile_ == BLEProfile::KEYBOARD) {
@@ -396,7 +414,7 @@ bool IRKCaptureComponent::request_mac_rotation_(bool refresh_name, const NameCha
 
   if (disconnect_unavailable) {
     ESP_LOGW(TAG, "MAC rotation needs a disconnect, but the BLE worker is unavailable");
-    return true;
+    return name_change == nullptr;  // A rename was undone with its rotation.
   }
 
   // Best-effort initial stop; handle_mac_rotation_() verifies and retries.
@@ -484,7 +502,7 @@ void IRKCaptureComponent::set_ble_profile(BLEProfile profile) {
     current_name = ble_name_;
   }
 
-  const char* profile_name = (profile == BLEProfile::HEART_SENSOR) ? "Heart Sensor" : "Keyboard";
+  const char* profile_name = ble_profile_name(profile);
   ESP_LOGI(TAG, "BLE profile changed to: %s", profile_name);
 
   if (old_profile != profile) {
@@ -496,8 +514,7 @@ void IRKCaptureComponent::set_ble_profile(BLEProfile profile) {
     // Rebooting without a saved profile would revert on boot and lose the
     // session; keep the current selection instead.
     if (!persisted) {
-      const char* old_name =
-          (old_profile == BLEProfile::HEART_SENSOR) ? "Heart Sensor" : "Keyboard";
+      const char* old_name = ble_profile_name(old_profile);
       ESP_LOGE(TAG, "BLE profile change not saved; staying on %s and skipping reboot", old_name);
       if (ble_profile_select_) ble_profile_select_->publish_state(old_name);
       return;

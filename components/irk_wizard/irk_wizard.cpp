@@ -283,13 +283,11 @@ void IRKWizardComponent::fresh_identity() {
   });
 }
 
-void IRKWizardComponent::set_profile(bool keyboard) {
+void IRKWizardComponent::set_profile(irk_capture::BLEProfile requested) {
   // set_ble_profile() publishes entities directly (main task only) and
   // schedules a reboot; deferring keeps both off httpd's task.
-  this->defer([this, keyboard]() {
-    const auto requested =
-        keyboard ? irk_capture::BLEProfile::KEYBOARD : irk_capture::BLEProfile::HEART_SENSOR;
-    ESP_LOGI(TAG, "Wizard: BLE profile %s requested", keyboard ? "Keyboard" : "Heart Sensor");
+  this->defer([this, requested]() {
+    ESP_LOGI(TAG, "Wizard: BLE profile %s requested", irk_capture::ble_profile_name(requested));
     if (irk_capture_) irk_capture_->set_ble_profile(requested);
     // A failed NVS save restores the old profile and does not reboot. Allow a
     // retry then; successful changes remain reserved until the new boot.
@@ -426,8 +424,7 @@ void IRKWizardComponent::refresh_snapshot_() {
   next.effective_mac = effective_mac_sensor_ ? effective_mac_sensor_->state : "";
   // core is a local copy; move its strings rather than copying them again.
   next.next_capture_label = std::move(core.next_capture_label);
-  const bool keyboard = core.profile == irk_capture::BLEProfile::KEYBOARD;
-  next.profile = keyboard ? "Keyboard" : "Heart Sensor";
+  next.profile = irk_capture::ble_profile_name(core.profile);
   // Capture owns the selected advertising name, including profile defaults,
   // renames, and identity refreshes. It can select a name while the radio is off.
   next.advertised_name = std::move(core.advertised_name);
@@ -637,8 +634,8 @@ void IRKWizardComponent::loop() {
 
   // Each refresh takes irk_capture's state_mutex_, which the NimBLE task also
   // contends for during pairing, and copies the capture history whenever it
-  // has changed. Poll briskly
-  // only while someone is actually using the wizard; otherwise back right off.
+  // has changed. Poll briskly only while someone is actually using the wizard;
+  // otherwise back right off.
   uint32_t now = millis();
   const bool active = (now - last_request_ms_.load(std::memory_order_relaxed)) < 30000;
   if (now - last_snapshot_ms_ < (active ? 500 : 5000)) return;
@@ -706,10 +703,12 @@ static esp_err_t handle_get_status(httpd_req_t* req) {
   // same goes for the controls: the page refreshes right after a command, and
   // a start acknowledged as ready next to stale advertising=false would tell
   // the user that advertising is off.
+  uint32_t label_slot = 0;
   if (self->irk_capture()) {
     irk_capture::LiveControls live = self->irk_capture()->get_live_controls();
     s.next_capture_label = std::move(live.next_capture_label);
-    s.profile = live.profile == irk_capture::BLEProfile::KEYBOARD ? "Keyboard" : "Heart Sensor";
+    label_slot = live.label_slot;
+    s.profile = irk_capture::ble_profile_name(live.profile);
     s.advertising = live.advertising_requested;
     s.stop_after_capture = live.stop_after_capture;
   }
@@ -731,10 +730,12 @@ static esp_err_t handle_get_status(httpd_req_t* req) {
   };
   const bool skip_history = history_unchanged(req, s);
   std::string head;
-  head.reserve(416);
+  head.reserve(440);
   add_number(head, "{\"boot_id\":", s.capture_result.boot_id);
   add_string(head, ",\"status\":\"", s.status);
   add_string(head, ",\"next_capture_label\":\"", s.next_capture_label);
+  // The page sends this back with a label; see handle_post_label().
+  add_number(head, ",\"label_slot\":", label_slot);
   add_string(head, ",\"advertised_name\":\"", s.advertised_name);
   add_string(head, ",\"profile\":\"", s.profile);
   add_bool(head, ",\"advertising\":", s.advertising);
@@ -866,8 +867,9 @@ static esp_err_t handle_post_profile(httpd_req_t* req) {
   auto* self = static_cast<IRKWizardComponent*>(req->user_ctx);
   const std::string& body = command.body;
   std::string profile;
-  bool keyboard = false;
-  if (!json_extract_string(body, "profile", profile) || !parse_profile_name(profile, keyboard)) {
+  irk_capture::BLEProfile requested {};
+  if (!json_extract_string(body, "profile", profile) ||
+      !irk_capture::parse_ble_profile(profile, requested)) {
     send_error(req, "400 Bad Request", "profile must be Heart Sensor or Keyboard");
     return ESP_OK;
   }
@@ -877,8 +879,6 @@ static esp_err_t handle_post_profile(httpd_req_t* req) {
     return reply_error(req, "409 Conflict",
                        "A profile change is already in progress; retry after reboot");
   }
-  const auto requested =
-      keyboard ? irk_capture::BLEProfile::KEYBOARD : irk_capture::BLEProfile::HEART_SENSOR;
   const bool reboot_required = self->irk_capture()->get_ble_profile() != requested;
   // Reply before dispatching the main-task save. Persistence can still fail, so
   // the browser confirms a new boot and the selected profile through status.
@@ -886,7 +886,7 @@ static esp_err_t handle_post_profile(httpd_req_t* req) {
       send_json(req, "{\"ok\":true,\"boot_id\":" + std::to_string(boot_id) +
                          ",\"reboot_required\":" + (reboot_required ? "true" : "false") + "}");
   if (reboot_required)
-    self->set_profile(keyboard);
+    self->set_profile(requested);
   else
     self->release_profile_change();
   return result;
@@ -899,7 +899,17 @@ static esp_err_t handle_post_label(httpd_req_t* req) {
   if (!json_extract_string(command.body, "label", label)) {
     return reply_error(req, "400 Bad Request", "label must be a string");
   }
-  const auto saved = command.capture->set_next_capture_label(label);
+  // Optional, so other clients can still set a label without it.
+  uint32_t label_slot = 0;
+  if (!optional_quoted_id(command.body, "label_slot", label_slot))
+    return reply_error(req, "400 Bad Request", "label_slot must be a quoted ID");
+  const auto saved =
+      command.capture->set_next_capture_label(label, label_slot != 0 ? &label_slot : nullptr);
+  if (saved.stale) {
+    return reply_error(
+        req, "409 Conflict",
+        "A device was captured, or the ESP32 restarted, before this label was saved");
+  }
   if (!saved.accepted) {
     return reply_error(req, "400 Bad Request",
                        "label needs letters, digits, spaces, hyphens, underscores or apostrophes");
