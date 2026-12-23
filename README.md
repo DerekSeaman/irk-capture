@@ -91,7 +91,11 @@ ESPHome Device Builder pulls the package and component from the `main` branch, s
 
 ![Device YAML Configuration](docs/YAML-screenshot.jpg)
 
-Here's the same thing as plain, copyable YAML — a generic ESPHome Device Builder device with the **packages:** section added at the bottom (replace the placeholder key/passwords with your own device's values):
+Here's the same thing as plain, copyable YAML — a generic ESPHome Device Builder device with the **packages:** section added at the bottom. It reads its passwords from your ESPHome Builder Secrets registry, and won't compile until all four of these exist:
+
+- `wifi_ssid` and `wifi_password`: your Wi-Fi network
+- `api_encryption_key`: a key for this device. ESPHome Device Builder generates one when you create a device, or run `openssl rand -base64 32`. It also protects wireless updates
+- `ap_password`: a password you choose for the fallback hotspot, at least 8 characters. Anyone who joins that hotspot can install firmware on the ESP32, so don't use an easy one
 
 ```yaml
 # Board: Seeed XIAO ESP32C3 (Seeed Studio)
@@ -111,7 +115,7 @@ logger:
 
 api:
   encryption:
-    key: "UkVQTEFDRS1XSVRILVlPVVItT1dOLTMyQi1LRVkhISE="
+    key: !secret api_encryption_key
 
 ota:
   - platform: esphome
@@ -122,7 +126,7 @@ wifi:
   password: !secret wifi_password
   ap:
     ssid: test Fallback Hotspot
-    password: "CHANGE_ME_AP_PASSWORD"
+    password: !secret ap_password
 
 captive_portal:
 
@@ -146,7 +150,7 @@ and diagnostics package as a second `packages:` entry alongside the one above:
 
 ### Full Example: Seeed XIAO ESP32-C3
 
-Here's a complete device YAML for the Seeed XIAO ESP32-C3, combining the generic device config above with **both** `packages:` entries — the main IRK Capture package and the C3-specific hardware/diagnostics package (replace the placeholder key/passwords with your own device's values):
+Here's a complete device YAML for the Seeed XIAO ESP32-C3, combining the generic device config above with **both** `packages:` entries — the main IRK Capture package and the C3-specific hardware/diagnostics package. It uses the same four secrets as the generic example:
 
 ```yaml
 # Board: Seeed XIAO ESP32C3 (Seeed Studio)
@@ -166,7 +170,7 @@ logger:
 
 api:
   encryption:
-    key: "UkVQTEFDRS1XSVRILVlPVVItT1dOLTMyQi1LRVkhISE="
+    key: !secret api_encryption_key
 
 ota:
   - platform: esphome
@@ -177,7 +181,7 @@ wifi:
   password: !secret wifi_password
   ap:
     ssid: test Fallback Hotspot
-    password: "CHANGE_ME_AP_PASSWORD"
+    password: !secret ap_password
 
 captive_portal:
 
