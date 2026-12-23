@@ -216,7 +216,7 @@ var wizLabelSave = null;     // {run, edit} of the save in flight
 var wizardRun = 0;           // bumped each time the wizard opens
 var wizLabelVisit = 0;       // bumped each time step 2 is entered
 var labelEdit = 0;
-var labelHeld = false;       // the device refused this label; wait for the user
+var labelHeld = null;        // why the device refused this label; saves wait for Enter
 var pendingLabelSave = null;
 var labelSlot = null;        // capture the panel label was typed for; see slotNow()
 var wizLabelSlot = null;     // the same for the wizard label
@@ -501,7 +501,7 @@ function slotNow(){
 }
 function labelBody(text,slot){
   // Slots restart with the device, and a label typed before a reboot is still
-  // wanted. A refused label has no slot until the user edits or sends it again.
+  // wanted. A refused wizard label has no slot until it is edited or sent again.
   var now=slotNow(), body={label:text};
   if(!slot || (now && now.boot_id!==slot.boot_id)) slot=now;
   if(slot) body.label_slot=String(slot.id);
@@ -672,7 +672,9 @@ function pairSteps(){
 /* ---------- panel wiring ---------- */
 async function savePanelLabel(){
   clearTimeout(labelTimer);
-  if(!labelDirty || labelHeld || (pendingLabelSave && pendingLabelSave.edit===labelEdit)) return;
+  if(!labelDirty) return;
+  if(labelHeld){ showError(labelHeld); return; }
+  if(pendingLabelSave && pendingLabelSave.edit===labelEdit) return;
   var request={edit:labelEdit}; pendingLabelSave=request;
   clearError();
   try{
@@ -690,9 +692,9 @@ async function savePanelLabel(){
     refresh();
   }catch(e){
     // Retain the draft so leaving the field again can retry a failed save.
-    // A refused one waits for an edit or Enter: leaving the field must not
+    // A refused one waits for Enter: typing on or leaving the field must not
     // give it to the next device.
-    if(labelRefused(e)){ labelSlot=null; labelHeld=true; refresh(); showError(e); }
+    if(labelRefused(e)){ labelHeld=e; refresh(); showError(e); }
     else if(request.edit===labelEdit) showError(e);
   }finally{
     if(pendingLabelSave===request) pendingLabelSave=null;
@@ -702,11 +704,17 @@ async function savePanelLabel(){
 // still in this field. Waiting for blur would miss that capture and label the
 // next one instead.
 el('label').addEventListener('input',function(){
-  if(!labelDirty || !labelSlot) labelSlot=slotNow();
-  labelDirty=true; labelHeld=false; ++labelEdit;
+  // An emptied field starts a new label.
+  if(!el('label').value) labelHeld=null;
+  if(!labelDirty || !labelSlot || !el('label').value) labelSlot=slotNow();
+  labelDirty=true; ++labelEdit;
   clearTimeout(labelTimer); labelTimer=setTimeout(savePanelLabel,LABEL_SAVE_DELAY_MS);
 });
-el('label').addEventListener('keydown',function(ev){ if(ev.key==='Enter'){ labelHeld=false; return savePanelLabel(); } });
+el('label').addEventListener('keydown',function(ev){
+  if(ev.key!=='Enter') return;
+  if(labelHeld){ labelHeld=null; labelSlot=slotNow(); }
+  return savePanelLabel();
+});
 el('label').addEventListener('blur',savePanelLabel);
 el('wizLabel').addEventListener('input',function(){
   if(!wizLabelDirty || !wizLabelSlot) wizLabelSlot=slotNow();
