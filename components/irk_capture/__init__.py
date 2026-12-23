@@ -191,6 +191,20 @@ async def to_code(config):
     # from a stack buffer that no longer exists. With it off, NimBLE reports a
     # failed CONNECT and the component restarts advertising itself.
     esp32.add_idf_sdkconfig_option("CONFIG_BT_NIMBLE_ENABLE_CONN_REATTEMPT", False)
+    # Only legacy advertising and a 1M link are used, so leave out Bluetooth 5
+    # and the direct test mode. On the C3 and S3 the controller has switches of
+    # its own for scanning and test mode. Together these save about 30 KB of
+    # flash and 8 KB of static RAM on a C3 (25 KB and 7 KB on an S3).
+    # Keep CONFIG_BT_CTRL_BLE_MASTER on: ESP-IDF advises against connectable
+    # advertising without it, despite its name.
+    esp32.add_idf_sdkconfig_option("CONFIG_BT_NIMBLE_50_FEATURE_SUPPORT", False)
+    esp32.add_idf_sdkconfig_option("CONFIG_BT_NIMBLE_DTM_MODE_TEST", False)
+    if esp32.get_esp32_variant() in (
+        esp32.VARIANT_ESP32C3,
+        esp32.VARIANT_ESP32S3,
+    ):
+        esp32.add_idf_sdkconfig_option("CONFIG_BT_CTRL_BLE_SCAN", False)
+        esp32.add_idf_sdkconfig_option("CONFIG_BT_CTRL_DTM_ENABLE", False)
 
     # Above the 4096-byte default: ESP_LOG calls in GAP callbacks are
     # stack-heavy and need extra headroom under DEBUG logging.
