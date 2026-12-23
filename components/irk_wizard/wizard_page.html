@@ -220,6 +220,7 @@ var labelHeld = null;        // why the device refused this label; saves wait fo
 var pendingLabelSave = null;
 var labelSlot = null;        // capture the panel label was typed for; see slotNow()
 var wizLabelSlot = null;     // the same for the wizard label
+var labelWaiting = false;    // the panel label is saved once the first status arrives
 var labelTimer = null;       // saves the panel label shortly after typing stops
 var awaitingCapture = false;
 var captureRun = 0;
@@ -507,6 +508,11 @@ function labelBody(text,slot){
   if(slot) body.label_slot=slot;
   return body;
 }
+// Until the first status arrives there is no slot, so a label sent now could
+// reach the wrong device.
+function connectingError(){
+  return new Error('Still connecting to the ESP32, so the label is not saved yet.');
+}
 function labelRefused(e){
   if(e.httpStatus!==409) return false;
   e.message='A device was captured, or the ESP32 restarted, before this label was saved, so it was not used. '+
@@ -520,6 +526,7 @@ async function wizSaveLabel(){
   // poll the page has not seen yet. Saving it could re-arm a label another
   // capture already used, so only the user's own edit is sent.
   if(!wizLabelDirty){ clearError(); wizGo(3); return; }
+  if(!lastData){ showError(connectingError()); return; }
   var request={run:wizardRun, visit:wizLabelVisit, edit:wizLabelEdit}; wizLabelSave=request;
   // Only a reply to the step the user is still on may show an error or move
   // the wizard: they may have left it, gone Back, or started a new run.
@@ -676,6 +683,7 @@ async function savePanelLabel(){
   clearTimeout(labelTimer);
   if(!labelDirty) return;
   if(labelHeld){ showError(labelHeld); return; }
+  if(!lastData){ labelWaiting=true; showError(connectingError()); return; }
   if(pendingLabelSave && pendingLabelSave.edit===labelEdit) return;
   var request={edit:labelEdit}; pendingLabelSave=request;
   clearError();
@@ -887,6 +895,10 @@ function renderCaptureStep(d,advName){
 }
 function render(d){
   var advName = d.advertised_name || '-';
+  // A label typed before the first status is for the capture that comes next.
+  if(labelDirty && !labelSlot) labelSlot=slotNow();
+  if(wizLabelDirty && !wizLabelSlot) wizLabelSlot=slotNow();
+  if(labelWaiting){ labelWaiting=false; savePanelLabel(); }
   renderPanel(d,advName);
   reportIdentityFailure(d);
   renderHistory(d);
