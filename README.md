@@ -399,7 +399,7 @@ When pairing, look for the Bluetooth name shown in the wizard. It shows the name
 
 This ESPHome IRK capture component has been successfully tested with:
 
-- **ESP32 boards:** ESP32-C6 with ESPHome 2026.10.2
+- **ESP32 boards:** ESP32-C6
 
 - **Apple OS 26 and 27 family:**
   - iPhone 17 Pro, iPhone 18 Pro
