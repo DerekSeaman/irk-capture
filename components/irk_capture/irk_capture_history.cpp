@@ -121,7 +121,7 @@ PublishDecision IRKCaptureComponent::record_observation_locked_(
       decision.reconnect_count = entry.reconnect_count;
 
       // Count reconnecting connections, not the number of extraction paths.
-      if (entry.reconnect_count > 5) {
+      if (entry.reconnect_count > PublishDecision::MAX_RECONNECTS) {
         decision.reason = Reason::RECONNECT_LIMIT;
         decision.limit_just_reached = !entry.reconnect_limit_reported;
         entry.reconnect_limit_reported = true;
@@ -208,11 +208,13 @@ static void log_publish_decision(const PublishDecision& decision, const std::str
       // Debug level so every bonded reconnect explains itself: without this
       // line a skipped republish leaves no trace, and the reconnect count in
       // the next "Re-publishing" line appears to jump.
-      ESP_LOGD(TAG, "Bonded reconnect (%u/5): IRK published %" PRIu32 " ms ago; not republishing",
-               decision.reconnect_count, decision.since_published_ms);
+      ESP_LOGD(TAG, "Bonded reconnect (%u/%u): IRK published %" PRIu32 " ms ago; not republishing",
+               decision.reconnect_count, PublishDecision::MAX_RECONNECTS,
+               decision.since_published_ms);
       break;
     case Reason::RECONNECT:
-      ESP_LOGI(TAG, "Re-publishing IRK after bonded reconnect (%u/5)", decision.reconnect_count);
+      ESP_LOGI(TAG, "Re-publishing IRK after bonded reconnect (%u/%u)", decision.reconnect_count,
+               PublishDecision::MAX_RECONNECTS);
       break;
     case Reason::NEW_DEVICE:
       if (decision.evicted_oldest) {

@@ -225,6 +225,8 @@ struct CaptureResult {
 // What record_observation_locked_() decided and why. Filled in under state_mutex_ and
 // logged by the caller once the lock is released.
 struct PublishDecision {
+  // Bonded reconnects of one device before advertising is held off.
+  static constexpr uint16_t MAX_RECONNECTS = 5;
   enum class Reason : uint8_t {
     DUPLICATE_PATH,    // Another read path already handled this connection
     STALE_CONNECTION,  // Delayed read from a connection older than the latest seen
