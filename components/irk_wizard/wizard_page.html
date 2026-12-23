@@ -526,6 +526,15 @@ function labelRefused(e){
     'To use it for the next device, press Enter in the label field or Next in the wizard.';
   return true;
 }
+// Clearing a label its capture has already used leaves nothing to clear, so
+// that refusal counts as done rather than as an error over an empty field.
+async function postLabel(text,slot){
+  try{ return await post('/api/label',labelBody(text,slot)); }
+  catch(e){
+    if(e.httpStatus===409 && text==='') return {label:''};
+    throw e;
+  }
+}
 function resetWizardLabel(){ wizLabelDirty=false; ++wizLabelEdit; el('wizLabel').value=''; }
 async function wizSaveLabel(){
   if(wizLabelSave) return;
@@ -541,7 +550,7 @@ async function wizSaveLabel(){
   };
   var saved=null;
   clearError();
-  try{ saved=await post('/api/label',labelBody(el('wizLabel').value,wizLabelSlot)); refresh(); }
+  try{ saved=await postLabel(el('wizLabel').value,wizLabelSlot); refresh(); }
   catch(e){
     // Next may send it again only once the user has seen why it was refused.
     var refused=labelRefused(e);
@@ -693,7 +702,7 @@ async function savePanelLabel(){
   var request={edit:labelEdit, slot:labelSlot}; pendingLabelSave=request;
   clearError();
   try{
-    var saved=await post('/api/label',labelBody(el('label').value,labelSlot));
+    var saved=await postLabel(el('label').value,labelSlot);
     if(!saved || typeof saved.label!=='string') throw new Error('Could not confirm the saved label. Please try again.');
     if(request.edit===labelEdit){
       // Keep the draft protected until the device acknowledges it. An older
