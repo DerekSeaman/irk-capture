@@ -402,11 +402,6 @@ void IRKCaptureComponent::forget_all_bonds() {
   request_bond_clear();
 }
 
-BondClearResult IRKCaptureComponent::get_bond_clear_result() {
-  MutexGuard lock(state_mutex_);
-  return bond_clear_result_;
-}
-
 void IRKCaptureComponent::clear_history_locked_() {
   for (auto& entry : irk_cache_) {
     entry.in_history = false;
@@ -586,17 +581,6 @@ void IRKCaptureComponent::handle_forget_bonds_() {
     return;
   }
   start_advertising(true);
-}
-
-std::string IRKCaptureComponent::build_history_json() {
-  // Copy the cache under the mutex, then format JSON outside it — string
-  // building is comparatively slow and must not block the NimBLE task.
-  std::vector<IRKCacheEntry> cache_copy;
-  {
-    MutexGuard lock(state_mutex_);
-    cache_copy = visible_history_locked_();
-  }
-  return format_history_json_(cache_copy);
 }
 
 std::vector<IRKCaptureComponent::IRKCacheEntry> IRKCaptureComponent::visible_history_locked_()

@@ -342,7 +342,6 @@ class IRKCaptureComponent : public Component {
     if (sw) sw->set_parent(this);
   }
   void set_refresh_identity_button(IRKCaptureButton* btn) {
-    refresh_identity_button_ = btn;
     if (btn) btn->set_parent(this);
   }
   void set_ble_name_text(IRKCaptureText* txt) {
@@ -357,7 +356,6 @@ class IRKCaptureComponent : public Component {
     status_sensor_ = sensor;
   }
   void set_forget_bonds_button(IRKCaptureForgetBondsButton* btn) {
-    forget_bonds_button_ = btn;
     if (btn) btn->set_parent(this);
   }
   void set_stop_after_capture_switch(IRKCaptureStopAfterCaptureSwitch* sw) {
@@ -423,7 +421,6 @@ class IRKCaptureComponent : public Component {
   // Wizard-facing runtime controls and session snapshots.
   void set_stop_after_capture(bool enabled);
   bool get_stop_after_capture();
-  std::string get_next_capture_label();
   // Longest capture label kept. text.py and irk_wizard/__init__.py parse this
   // declaration, so the Home Assistant entity and the wizard's inputs enforce
   // the same limit.
@@ -438,10 +435,6 @@ class IRKCaptureComponent : public Component {
   // NimBLE task clears stored bonds only when no peer is connected.
   void forget_all_bonds();
   BondClearResult request_bond_clear();
-  BondClearResult get_bond_clear_result();
-  // Session captures as JSON [{mac, irk, label, reconnects, verification}].
-  // Served over HTTP rather than an HA entity (HA caps entity states at 255 chars).
-  std::string build_history_json();
   // Thread-safe snapshot for a status page, including visible capture history
   // JSON. Pass the history_version of the last state taken to skip copying and
   // reformatting a history that has not changed since; 0 always builds it.
@@ -471,7 +464,6 @@ class IRKCaptureComponent : public Component {
   text_sensor::TextSensor* irk_check_sensor_ { nullptr };
   text_sensor::TextSensor* effective_mac_sensor_ { nullptr };
   IRKCaptureSwitch* advertising_switch_ { nullptr };
-  IRKCaptureButton* refresh_identity_button_ { nullptr };
   IRKCaptureText* ble_name_text_ { nullptr };
   IRKCaptureSelect* ble_profile_select_ { nullptr };
   // The profile this boot registered in GATT and advertises. A change takes
@@ -687,7 +679,6 @@ class IRKCaptureComponent : public Component {
   // Wizard-facing session state (see README). The entity pointers are set
   // once before setup(); the rest is protected by state_mutex_ unless noted.
   text_sensor::TextSensor* status_sensor_ { nullptr };
-  IRKCaptureForgetBondsButton* forget_bonds_button_ { nullptr };
   IRKCaptureStopAfterCaptureSwitch* stop_after_capture_switch_ { nullptr };
   IRKCaptureLabelText* next_capture_label_text_ { nullptr };
 
@@ -882,6 +873,8 @@ class IRKCaptureComponent : public Component {
                                 bool stop_after_result, IrkCheck check);
   // Caller holds state_mutex_.
   void restore_capture_history_(IRKCacheEntry& entry, PublishDecision& out_decision);
+  // Session captures as JSON [{mac, irk, label, reconnects, verification}].
+  // Served over HTTP rather than an HA entity (HA caps entity states at 255 chars).
   static std::string format_history_json_(const std::vector<IRKCacheEntry>& cache);
   // Caller holds state_mutex_. Hides every row and discards earlier pairings.
   void clear_history_locked_();

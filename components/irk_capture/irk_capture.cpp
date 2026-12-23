@@ -459,15 +459,10 @@ bool IRKCaptureComponent::get_stop_after_capture() {
   return stop_after_capture_;
 }
 
-std::string IRKCaptureComponent::get_next_capture_label() {
-  MutexGuard lock(state_mutex_);
-  return next_capture_label_;
-}
-
 LabelUpdateResult IRKCaptureComponent::set_next_capture_label(const std::string& value) {
   // Labels aren't advertised over the air, so they get a longer budget than
   // the 12-byte BLE-name cap, and an apostrophe for names like "Dave's iPhone".
-  // Everything kept is safe unescaped inside build_history_json()'s strings.
+  // Everything kept is safe unescaped inside format_history_json_()'s strings.
   std::string sanitized;
   sanitized.reserve(value.size());
   for (size_t i = 0; i < value.size(); i++) {
