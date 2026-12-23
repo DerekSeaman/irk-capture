@@ -530,8 +530,10 @@ async function wizSaveLabel(){
   clearError();
   try{ saved=await post('/api/label',labelBody(el('wizLabel').value,wizLabelSlot)); refresh(); }
   catch(e){
-    if(labelRefused(e)){ wizLabelSlot=null; refresh(); }
-    if(current()) showError(e);
+    // Next may send it again only once the user has seen why it was refused.
+    var refused=labelRefused(e);
+    if(refused) refresh();
+    if(current()){ if(refused) wizLabelSlot=null; showError(e); }
   }
   finally{ if(wizLabelSave===request) wizLabelSave=null; }
   if(!saved) return;
