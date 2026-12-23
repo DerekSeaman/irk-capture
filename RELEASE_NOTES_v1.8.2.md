@@ -9,6 +9,7 @@ IRK Capture v1.8.2 fixes label, advertising and Bluetooth recovery problems, and
 - **Advertising stays off when you turn it off.** On every supported chip except the original ESP32, the Bluetooth stack could restart advertising by itself after a connection failed to establish. That is now disabled.
 - **Recovery works when Bluetooth never starts.** Status now shows `failed` after 30 seconds, and the ESP32 restarts after 5 minutes if nothing has been captured. Before, repeated Bluetooth resets kept restarting both timers.
 - **A failed rename keeps the old name.** If the ESP32 can't switch to a new **BLE Device Name**, Home Assistant and the wizard go back to the name it is still advertising. Before, they showed the new one. If Bluetooth restarts partway through, the rename still goes through and is no longer reported as failed.
+- **The wizard says when a reboot wasn't sent.** If the ESP32 doesn't respond when you press **Reboot ESP32** or change the device type, the page now says the request was not sent. The message clears once the ESP32 is back. Before, it only said that a request timed out.
 - **Smaller firmware.** Unused Bluetooth features are left out, which saves about 30 KB of flash and 8 KB of RAM on an ESP32-C3, and about 25 KB and 7 KB on an ESP32-S3.
 
 ### Behind the scenes
