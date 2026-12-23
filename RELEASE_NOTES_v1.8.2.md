@@ -22,7 +22,12 @@ No changes. Request and reply formats are the same as in the previous release.
 
 ## Upgrading
 
-- **Replace the old README example key and password.** Earlier README examples contained a working API encryption key and a fallback hotspot password that anyone can read. If your device YAML still has the key starting with `UkVQTEFD` or the password `CHANGE_ME_AP_PASSWORD`, change both. The examples now read them from your secrets.
+- **Replace the old README example key and password.** Earlier README examples contained a working API encryption key and a fallback hotspot password that anyone can read. If your device YAML still has the key starting with `UkVQTEFD` or the password `CHANGE_ME_AP_PASSWORD`, change both. The examples now read them from your secrets. To replace a published key:
+  1. Generate a new key for each affected device, for example with `openssl rand -base64 32`, and put it in your secrets with a strong new hotspot password.
+  2. Clean the build files and install **over USB** once. A wireless install fails, because the device still expects the old key. Don't use ESPHome's `old_key` option here: it would send firmware containing the new key over a connection protected only by the published one.
+  3. When Home Assistant asks for it, enter the new key, and check that the device reconnects.
+
+  If your key was already private, keep it. You can move it into your secrets unchanged, and wireless installs keep working.
 - **ESPHome 2026.12 or newer is required.** This now also applies if you use the component without the base package.
 - **ESP-IDF 6.x is the preferred framework.** ESP-IDF 5.x still builds.
 - **Home Assistant 2026.9.0 or newer** should be installed before you update the device to ESPHome 2026.12. An older Home Assistant removes and recreates the device's entities when the device updates.

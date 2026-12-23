@@ -512,6 +512,8 @@ The log also says which kind of address the device connected from. A device on a
 
 ### Upgrading to a New Version
 
+If your device YAML still has the API key starting with `UkVQTEFD` or the hotspot password `CHANGE_ME_AP_PASSWORD` from an earlier README example, replace both, because anyone can read them. A new API key needs one install over USB; the [v1.8.2 release notes](RELEASE_NOTES_v1.8.2.md#upgrading) have the steps.
+
 When upgrading IRK Capture to a new version, always perform a clean build to ensure all component changes are fully compiled:
 
 1. In ESPHome Device Builder, open your IRK Capture device
