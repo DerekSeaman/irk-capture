@@ -176,17 +176,6 @@ jobs:
             assert(json_escape("a\tb\n") == "a\\u0009b\\u000a");
             assert(json_escape(std::string("\x1f", 1)) == "\\u001f");
 
-            // profile names: only the two the page sends, exactly. A switch
-            // reboots and discards the session, so nothing may fall through.
-            bool kb = false;
-            assert(parse_profile_name("Keyboard", kb) && kb);
-            assert(parse_profile_name("Heart Sensor", kb) && !kb);
-            kb = true;
-            assert(!parse_profile_name("keyboard", kb) && kb);  // untouched on reject
-            assert(!parse_profile_name("HeartSensor", kb));
-            assert(!parse_profile_name("Keyboard ", kb));
-            assert(!parse_profile_name("", kb));
-
             // auth throttle: locks after five straight failures, a success
             // resets it, and it expires - including across a millis() wrap
             AuthThrottle t;
@@ -225,6 +214,34 @@ jobs:
             assert(table.slots[0].key == N + 2 && table.slots[0].throttle.failures == 0);
 
             printf("wizard_util: all assertions passed\n");
+            return 0;
+          }
+          EOF
+          cat > "${RUNNER_TEMP}/ble_profile_test.cpp" <<'EOF'
+          #include "ble_profile.h"
+          #include <cassert>
+          #include <cstdio>
+
+          using namespace esphome::irk_capture;
+
+          int main() {
+            // Home Assistant, the wizard page and saved settings use these.
+            assert(std::string(ble_profile_name(BLEProfile::HEART_SENSOR)) == "Heart Sensor");
+            assert(std::string(ble_profile_name(BLEProfile::KEYBOARD)) == "Keyboard");
+            assert(static_cast<int>(BLEProfile::HEART_SENSOR) == 0);
+            assert(static_cast<int>(BLEProfile::KEYBOARD) == 1);
+
+            // Only the two exact names. A switch reboots and discards the
+            // session, so nothing may fall through.
+            BLEProfile profile = BLEProfile::HEART_SENSOR;
+            assert(parse_ble_profile("Keyboard", profile) && profile == BLEProfile::KEYBOARD);
+            assert(parse_ble_profile("Heart Sensor", profile) && profile == BLEProfile::HEART_SENSOR);
+            profile = BLEProfile::KEYBOARD;
+            for (const char* bad : { "keyboard", "HeartSensor", "Keyboard ", "" }) {
+              assert(!parse_ble_profile(bad, profile) && profile == BLEProfile::KEYBOARD);
+            }
+
+            printf("ble_profile: all assertions passed\n");
             return 0;
           }
           EOF
@@ -347,7 +364,7 @@ jobs:
           EOF
       - name: Build and run
         run: |
-          for t in identity_name:irk_capture rpa_check:irk_capture wizard_util:irk_wizard; do
+          for t in identity_name:irk_capture ble_profile:irk_capture rpa_check:irk_capture wizard_util:irk_wizard; do
             name="${t%%:*}"
             component="${t##*:}"
             g++ -std=c++17 -Wall -Wextra -Werror \

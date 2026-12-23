@@ -283,13 +283,11 @@ void IRKWizardComponent::fresh_identity() {
   });
 }
 
-void IRKWizardComponent::set_profile(bool keyboard) {
+void IRKWizardComponent::set_profile(irk_capture::BLEProfile requested) {
   // set_ble_profile() publishes entities directly (main task only) and
   // schedules a reboot; deferring keeps both off httpd's task.
-  this->defer([this, keyboard]() {
-    const auto requested =
-        keyboard ? irk_capture::BLEProfile::KEYBOARD : irk_capture::BLEProfile::HEART_SENSOR;
-    ESP_LOGI(TAG, "Wizard: BLE profile %s requested", keyboard ? "Keyboard" : "Heart Sensor");
+  this->defer([this, requested]() {
+    ESP_LOGI(TAG, "Wizard: BLE profile %s requested", irk_capture::ble_profile_name(requested));
     if (irk_capture_) irk_capture_->set_ble_profile(requested);
     // A failed NVS save restores the old profile and does not reboot. Allow a
     // retry then; successful changes remain reserved until the new boot.
@@ -426,8 +424,7 @@ void IRKWizardComponent::refresh_snapshot_() {
   next.effective_mac = effective_mac_sensor_ ? effective_mac_sensor_->state : "";
   // core is a local copy; move its strings rather than copying them again.
   next.next_capture_label = std::move(core.next_capture_label);
-  const bool keyboard = core.profile == irk_capture::BLEProfile::KEYBOARD;
-  next.profile = keyboard ? "Keyboard" : "Heart Sensor";
+  next.profile = irk_capture::ble_profile_name(core.profile);
   // Capture owns the selected advertising name, including profile defaults,
   // renames, and identity refreshes. It can select a name while the radio is off.
   next.advertised_name = std::move(core.advertised_name);
@@ -709,7 +706,7 @@ static esp_err_t handle_get_status(httpd_req_t* req) {
   if (self->irk_capture()) {
     irk_capture::LiveControls live = self->irk_capture()->get_live_controls();
     s.next_capture_label = std::move(live.next_capture_label);
-    s.profile = live.profile == irk_capture::BLEProfile::KEYBOARD ? "Keyboard" : "Heart Sensor";
+    s.profile = irk_capture::ble_profile_name(live.profile);
     s.advertising = live.advertising_requested;
     s.stop_after_capture = live.stop_after_capture;
   }
@@ -866,8 +863,9 @@ static esp_err_t handle_post_profile(httpd_req_t* req) {
   auto* self = static_cast<IRKWizardComponent*>(req->user_ctx);
   const std::string& body = command.body;
   std::string profile;
-  bool keyboard = false;
-  if (!json_extract_string(body, "profile", profile) || !parse_profile_name(profile, keyboard)) {
+  irk_capture::BLEProfile requested {};
+  if (!json_extract_string(body, "profile", profile) ||
+      !irk_capture::parse_ble_profile(profile, requested)) {
     send_error(req, "400 Bad Request", "profile must be Heart Sensor or Keyboard");
     return ESP_OK;
   }
@@ -877,8 +875,6 @@ static esp_err_t handle_post_profile(httpd_req_t* req) {
     return reply_error(req, "409 Conflict",
                        "A profile change is already in progress; retry after reboot");
   }
-  const auto requested =
-      keyboard ? irk_capture::BLEProfile::KEYBOARD : irk_capture::BLEProfile::HEART_SENSOR;
   const bool reboot_required = self->irk_capture()->get_ble_profile() != requested;
   // Reply before dispatching the main-task save. Persistence can still fail, so
   // the browser confirms a new boot and the selected profile through status.
@@ -886,7 +882,7 @@ static esp_err_t handle_post_profile(httpd_req_t* req) {
       send_json(req, "{\"ok\":true,\"boot_id\":" + std::to_string(boot_id) +
                          ",\"reboot_required\":" + (reboot_required ? "true" : "false") + "}");
   if (reboot_required)
-    self->set_profile(keyboard);
+    self->set_profile(requested);
   else
     self->release_profile_change();
   return result;

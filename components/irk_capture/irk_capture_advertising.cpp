@@ -152,7 +152,7 @@ void IRKCaptureComponent::start_advertising(bool host_task) {
     struct ble_hs_adv_fields fields {};
     struct ble_hs_adv_fields rsp_fields {};
     const bool use_scan_response = current_profile == BLEProfile::KEYBOARD;
-    profile_name = use_scan_response ? "Keyboard" : "Heart Sensor";
+    profile_name = ble_profile_name(current_profile);
     build_adv_fields(current_profile, name_copy, fields, rsp_fields);
 
     if (rc == 0) {

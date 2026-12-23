@@ -579,13 +579,13 @@ bool IRKCaptureComponent::register_gatt_services() {
 
   int rc;
   if (current_profile == BLEProfile::KEYBOARD) {
-    rc = register_svcs(gatt_svcs_keyboard, "Keyboard");
+    rc = register_svcs(gatt_svcs_keyboard, KEYBOARD_PROFILE_NAME);
     if (rc != 0) {
       ESP_LOGW(TAG,
                "Keyboard GATT registration failed; falling back to Heart "
                "Sensor profile "
                "to keep component operational");
-      rc = register_svcs(gatt_svcs_heart_sensor, "Heart Sensor");
+      rc = register_svcs(gatt_svcs_heart_sensor, HEART_SENSOR_PROFILE_NAME);
       if (rc == 0) {
         ESP_LOGW(TAG, "Keyboard->Heart Sensor fallback succeeded");
         // Persist fallback so next boot doesn't repeat the same failure path.
@@ -597,7 +597,7 @@ bool IRKCaptureComponent::register_gatt_services() {
       }
     }
   } else {
-    rc = register_svcs(gatt_svcs_heart_sensor, "Heart Sensor");
+    rc = register_svcs(gatt_svcs_heart_sensor, HEART_SENSOR_PROFILE_NAME);
   }
 
   if (rc != 0) {

@@ -484,7 +484,7 @@ void IRKCaptureComponent::set_ble_profile(BLEProfile profile) {
     current_name = ble_name_;
   }
 
-  const char* profile_name = (profile == BLEProfile::HEART_SENSOR) ? "Heart Sensor" : "Keyboard";
+  const char* profile_name = ble_profile_name(profile);
   ESP_LOGI(TAG, "BLE profile changed to: %s", profile_name);
 
   if (old_profile != profile) {
@@ -496,8 +496,7 @@ void IRKCaptureComponent::set_ble_profile(BLEProfile profile) {
     // Rebooting without a saved profile would revert on boot and lose the
     // session; keep the current selection instead.
     if (!persisted) {
-      const char* old_name =
-          (old_profile == BLEProfile::HEART_SENSOR) ? "Heart Sensor" : "Keyboard";
+      const char* old_name = ble_profile_name(old_profile);
       ESP_LOGE(TAG, "BLE profile change not saved; staying on %s and skipping reboot", old_name);
       if (ble_profile_select_) ble_profile_select_->publish_state(old_name);
       return;

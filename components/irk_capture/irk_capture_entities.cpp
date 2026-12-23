@@ -79,17 +79,13 @@ void IRKCaptureSelect::control(const std::string& value) {
     ESP_LOGE(TAG, "BLE Profile is not attached to an irk_capture component");
     return;
   }
-  if (value == "Heart Sensor") {
-    parent_->set_ble_profile(BLEProfile::HEART_SENSOR);
-  } else if (value == "Keyboard") {
-    parent_->set_ble_profile(BLEProfile::KEYBOARD);
-  } else {
-    ESP_LOGW(TAG,
-             "Invalid BLE profile value: '%s' (expected 'Heart Sensor' or "
-             "'Keyboard')",
-             value.c_str());
+  BLEProfile profile {};
+  if (!parse_ble_profile(value, profile)) {
+    ESP_LOGW(TAG, "Invalid BLE profile value: '%s' (expected '%s' or '%s')", value.c_str(),
+             HEART_SENSOR_PROFILE_NAME, KEYBOARD_PROFILE_NAME);
     return;  // Don't publish invalid state to Home Assistant
   }
+  parent_->set_ble_profile(profile);
 }
 
 }  // namespace irk_capture

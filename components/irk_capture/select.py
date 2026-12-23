@@ -4,7 +4,12 @@ import esphome.codegen as cg
 import esphome.config_validation as cv
 from esphome.components import select
 
-from . import CONF_IRK_CAPTURE_ID, IRKCaptureComponent, irk_capture_ns
+from . import (
+    CONF_IRK_CAPTURE_ID,
+    IRKCaptureComponent,
+    header_constant,
+    irk_capture_ns,
+)
 
 CONF_BLE_PROFILE = "ble_profile"
 
@@ -25,6 +30,9 @@ async def to_code(config):
     if CONF_BLE_PROFILE in config:
         sel = await select.new_select(
             config[CONF_BLE_PROFILE],
-            options=["Heart Sensor", "Keyboard"],
+            options=[
+                header_constant("ble_profile.h", "HEART_SENSOR_PROFILE_NAME"),
+                header_constant("ble_profile.h", "KEYBOARD_PROFILE_NAME"),
+            ],
         )
         cg.add(parent.set_ble_profile_select(sel))

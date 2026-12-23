@@ -70,8 +70,7 @@ void IRKCaptureComponent::setup() {
     } else {
       if (profile_val <= static_cast<uint8_t>(BLEProfile::KEYBOARD)) {
         ble_profile_ = static_cast<BLEProfile>(profile_val);
-        ESP_LOGI(TAG, "Loaded persisted BLE profile: %s",
-                 ble_profile_ == BLEProfile::KEYBOARD ? "Keyboard" : "Heart Sensor");
+        ESP_LOGI(TAG, "Loaded persisted BLE profile: %s", ble_profile_name(ble_profile_));
       } else {
         ESP_LOGW(TAG, "Invalid persisted profile value %u, using default", profile_val);
       }
@@ -134,8 +133,7 @@ void IRKCaptureComponent::setup() {
     ble_name_text_->publish_state(name);
   }
   if (ble_profile_select_) {
-    ble_profile_select_->publish_state(ble_profile_ == BLEProfile::KEYBOARD ? "Keyboard"
-                                                                            : "Heart Sensor");
+    ble_profile_select_->publish_state(ble_profile_name(ble_profile_));
   }
   if (advertising_switch_) {
     advertising_switch_->publish_state(is_advertising_requested());
@@ -169,8 +167,7 @@ void IRKCaptureComponent::dump_config() {
   }
 
   const char* effective_name = name_copy.c_str();
-  const char* profile_name =
-      (current_profile == BLEProfile::KEYBOARD) ? "Keyboard" : "Heart Sensor";
+  const char* profile_name = ble_profile_name(current_profile);
 
   // Single consolidated log line avoids UART buffer overflow without vTaskDelay
   // hacks

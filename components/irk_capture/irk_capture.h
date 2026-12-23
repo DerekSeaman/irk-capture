@@ -12,6 +12,7 @@
 #include "esphome/components/text_sensor/text_sensor.h"
 #include "esphome/core/automation.h"
 #include "esphome/core/component.h"
+#include "ble_profile.h"
 #include "identity_name.h"
 
 // ESP32-only component - requires Bluetooth hardware
@@ -96,12 +97,6 @@ struct IdentityRefreshResult {
   uint32_t operation_id { 0 };
   IdentityRefreshState state { IdentityRefreshState::IDLE };
   std::string cleanup_reason;
-};
-
-// BLE advertising profile options
-enum class BLEProfile : uint8_t {
-  HEART_SENSOR = 0,  // Heart Rate Sensor
-  KEYBOARD = 1,      // Logitech K380 Keyboard
 };
 
 // Select for BLE profile
