@@ -425,7 +425,15 @@ void IRKCaptureComponent::setup_ble() {
       g_irk_instance->host_wait_log_time_ = 0;
     }
     if (g_irk_instance->identity_refresh_result_.state == IdentityRefreshState::PENDING) {
-      g_irk_instance->identity_refresh_result_.state = IdentityRefreshState::FAILED;
+      if (!g_irk_instance->previous_name_.saved) {
+        g_irk_instance->identity_refresh_result_.state = IdentityRefreshState::FAILED;
+      } else if (!g_irk_instance->mac_rotation_prepared_) {
+        // A rename still finishes: the next start sets a new address and
+        // advertises the new name. Only the bond cleanup was missed.
+        g_irk_instance->mac_rotation_cleanup_failed_ = true;
+        g_irk_instance->identity_refresh_result_.cleanup_reason =
+            "Bluetooth restarted before old pairings were cleared. Press Forget All Bonds.";
+      }
     }
     g_irk_instance->random_address_ready_ = false;
     g_irk_instance->advertising_start_attempts_ = 0;
@@ -454,7 +462,6 @@ void IRKCaptureComponent::setup_ble() {
     g_irk_instance->mac_rotation_retries_ = 0;
     g_irk_instance->mac_rotation_ready_time_ = 0;
     g_irk_instance->identity_refresh_pending_ = false;
-    g_irk_instance->previous_name_ = {};  // The next start advertises the current name.
   };
   ble_hs_cfg.sync_cb = []() {
     ESP_LOGI(TAG, "NimBLE host synced");

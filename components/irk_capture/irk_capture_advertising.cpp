@@ -135,7 +135,12 @@ void IRKCaptureComponent::start_advertising(bool host_task) {
             rotation_generation != mac_rotation_generation_ || !host_synced_)
           return;
         random_address_ready_ = rc == 0;
-        if (rc == 0) commit_generated_name_(rnd);
+        if (rc == 0) {
+          commit_generated_name_(rnd);
+          // Only a rename that a host reset interrupted is still pending here.
+          if (identity_refresh_result_.state == IdentityRefreshState::PENDING)
+            finish_identity_change_locked_();
+        }
       }
       address_initialized = rc == 0;
     }

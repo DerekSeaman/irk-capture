@@ -112,6 +112,13 @@ void IRKCaptureComponent::abort_rotation_locked_() {
   }
 }
 
+void IRKCaptureComponent::finish_identity_change_locked_() {
+  // Caller holds state_mutex_. A rename, if any, takes effect with the new address.
+  previous_name_ = {};
+  identity_refresh_result_.state = mac_rotation_cleanup_failed_ ? IdentityRefreshState::PARTIAL
+                                                                : IdentityRefreshState::SUCCEEDED;
+}
+
 void IRKCaptureComponent::finish_rotation_cleanup_locked_(const char* failure_reason) {
   mac_rotation_cleanup_pending_ = false;
   mac_rotation_prepared_ = true;
@@ -168,7 +175,9 @@ void IRKCaptureComponent::handle_rotation_cleanup_() {
 //     wait SETTLE_DELAY_MS,                                       or PARTIAL
 //     then ble_hs_id_set_rnd()   set_rnd fails (retries_<MAX)   backoff retry
 //                                set_rnd fails (retries_=MAX)   IDLE, FAILED
-//   any                          host reset                     IDLE, FAILED (if pending)
+//   any                          host reset                     IDLE, FAILED (if pending;
+//                                                               a rename finishes when
+//                                                               advertising next starts)
 //                                newer request                  REQUESTED or READY anew
 //
 // mac_rotation_retries_ counts stop attempts, then resets to 0 on prepare and
@@ -287,15 +296,12 @@ void IRKCaptureComponent::handle_mac_rotation_(uint32_t now) {
     if (!rotation_current_locked_(generation, false)) return;
     if (rc == 0) {
       random_address_ready_ = true;
-      previous_name_ = {};  // The rename, if any, takes effect with this address.
       enc_ready_ = false;
       enc_time_ = 0;
       mac_rotation_state_ = MacRotationState::IDLE;
       mac_rotation_retries_ = 0;
       mac_rotation_ready_time_ = 0;
-      identity_refresh_result_.state = mac_rotation_cleanup_failed_
-                                           ? IdentityRefreshState::PARTIAL
-                                           : IdentityRefreshState::SUCCEEDED;
+      finish_identity_change_locked_();
       commit_generated_name_(mac);
     } else {
       retries = ++mac_rotation_retries_;

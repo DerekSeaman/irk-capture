@@ -455,8 +455,8 @@ class IRKCaptureComponent : public Component {
   // ("Logitech K380"); resets on reboot or when "Logitech K380" is re-applied.
   bool keyboard_name_custom_ { false };
   // The name in use before a rename whose address change has not finished.
-  // abort_rotation_locked_() puts it back; a finished change or a host reset,
-  // after which the new name is advertised, drops it.
+  // abort_rotation_locked_() puts it back; finish_identity_change_locked_()
+  // drops it, which after a host reset happens when advertising next starts.
   struct PreviousName {
     bool saved { false };
     std::string name;
@@ -834,6 +834,7 @@ class IRKCaptureComponent : public Component {
   // Caller holds state_mutex_.
   bool rotation_current_locked_(uint32_t generation, bool require_idle_link = true) const;
   void abort_rotation_locked_();
+  void finish_identity_change_locked_();
   bool adv_start_current_locked_(uint32_t host_generation, uint32_t rotation_generation) const;
   void handle_advertising_failure_(int rc, uint32_t host_generation, const char* operation);
 
