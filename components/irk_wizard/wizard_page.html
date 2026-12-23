@@ -724,7 +724,9 @@ function renderPanel(d,advName){
   el('advName').textContent = advName;
   el('effMac').textContent = d.effective_mac || '-';
   el('profile').value = pendingReboot && pendingReboot.profile ? pendingReboot.profile : d.profile;
-  if(!labelDirty && document.activeElement!==el('label')) el('label').value = d.next_capture_label || '';
+  // A label the device no longer holds is cleared even while the field has focus:
+  // left there, it would look as if it still applied to the next capture.
+  if(!labelDirty && (document.activeElement!==el('label') || !d.next_capture_label)) el('label').value = d.next_capture_label || '';
   el('advBtn').textContent = d.advertising ? 'Stop Advertising' : 'Start Advertising';
   el('advBtn').dataset.on = d.advertising ? '1' : '0';
   el('stopAfterSwitch').classList.toggle('on', !!d.stop_after_capture);
@@ -851,8 +853,9 @@ function render(d){
   if(wizStep===0) return;
   el('wizProfile').value = pendingReboot && pendingReboot.profile ? pendingReboot.profile : d.profile;
   // An untouched field mirrors the device, including a label another capture
-  // has since used up; a field the user edited, even to empty, is left alone.
-  if(!wizLabelDirty && document.activeElement !== el('wizLabel'))
+  // has since used up, even while the field has focus; a field the user edited,
+  // even to empty, is left alone.
+  if(!wizLabelDirty && (document.activeElement !== el('wizLabel') || !d.next_capture_label))
     el('wizLabel').value = d.next_capture_label || '';
 
   if(wizStep===4){

@@ -4,7 +4,7 @@ IRK Capture v1.8.2 fixes label, advertising and Bluetooth recovery problems, and
 
 ## What's new for you
 
-- **Express Capture labels save as you type.** A label is saved shortly after you stop typing, or when you press Enter. Before, a phone that paired while you were still in the field was recorded without its label, and the next device got it instead.
+- **Express Capture labels save as you type.** A label is saved shortly after you stop typing, or when you press Enter. Before, a phone that paired while you were still in the field was recorded without its label, and the next device got it instead. The box now also clears once a capture has used the label, even if your cursor is still in it.
 - **Curly apostrophes are kept in labels.** Phone keyboards often type a curly apostrophe, as in "Derek’s iPhone". It is now stored as a plain one instead of being dropped.
 - **Advertising stays off when you turn it off.** On every supported chip except the original ESP32, the Bluetooth stack could restart advertising by itself after a connection failed to establish. That is now disabled.
 - **Recovery works when Bluetooth never starts.** Status now shows `failed` after 30 seconds, and the ESP32 restarts after 5 minutes if nothing has been captured. Before, repeated Bluetooth resets kept restarting both timers.
