@@ -6,6 +6,9 @@
 # and wifi.ssid/password/ap. This package supplies everything else.
 
 esphome:
+  # The wifi_info channel sensor below needs 2026.12. Keep in step with the
+  # README and the minimum version in .github/workflows/lint.yml.
+  min_version: 2026.12.0
   # Log the station MAC before Wi-Fi setup so AP-side authentication failures
   # can be correlated even when the device never connects.
   on_boot:
