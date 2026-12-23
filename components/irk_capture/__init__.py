@@ -185,6 +185,12 @@ async def to_code(config):
     # The C++ state machine intentionally owns one connection handle and one
     # pairing session. Enforce that invariant in NimBLE as well.
     esp32.add_idf_sdkconfig_option("CONFIG_BT_NIMBLE_MAX_CONNECTIONS", 1)
+    # Defaults to on for every supported chip except the original ESP32. When a
+    # link fails to establish, NimBLE then restarts advertising by itself without
+    # reporting an event: it ignores an OFF request and reads the advertised name
+    # from a stack buffer that no longer exists. With it off, NimBLE reports a
+    # failed CONNECT and the component restarts advertising itself.
+    esp32.add_idf_sdkconfig_option("CONFIG_BT_NIMBLE_ENABLE_CONN_REATTEMPT", False)
 
     # Above the 4096-byte default: ESP_LOG calls in GAP callbacks are
     # stack-heavy and need extra headroom under DEBUG logging.
