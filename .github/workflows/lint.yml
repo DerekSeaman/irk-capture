@@ -6,6 +6,11 @@ name: Professional Linting
     branches: [main]
   pull_request:
     branches: [main]
+  # Users build with new ESPHome releases as they come out, so check for
+  # breakage even when nothing here has changed.
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
 
 permissions:
   contents: read
