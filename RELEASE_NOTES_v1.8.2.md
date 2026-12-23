@@ -8,6 +8,7 @@ IRK Capture v1.8.2 fixes label, advertising and Bluetooth recovery problems, and
 - **Curly apostrophes are kept in labels.** Phone keyboards often type a curly apostrophe, as in "Derek’s iPhone". It is now stored as a plain one instead of being dropped.
 - **Advertising stays off when you turn it off.** On every supported chip except the original ESP32, the Bluetooth stack could restart advertising by itself after a connection failed to establish. That is now disabled.
 - **Recovery works when Bluetooth never starts.** Status now shows `failed` after 30 seconds, and the ESP32 restarts after 5 minutes if nothing has been captured. Before, repeated Bluetooth resets kept restarting both timers.
+- **A failed rename keeps the old name.** If the ESP32 can't switch to a new **BLE Device Name**, Home Assistant and the wizard go back to the name it is still advertising. Before, they showed the new one.
 - **Smaller firmware.** Unused Bluetooth features are left out, which saves about 30 KB of flash and 8 KB of RAM on an ESP32-C3, and about 25 KB and 7 KB on an ESP32-S3.
 
 ### Behind the scenes

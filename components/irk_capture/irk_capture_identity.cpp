@@ -102,6 +102,14 @@ void IRKCaptureComponent::abort_rotation_locked_() {
   // rename the device if start_advertising() later initializes an address.
   identity_refresh_pending_ = false;
   identity_refresh_result_.state = IdentityRefreshState::FAILED;
+  if (previous_name_.saved) {
+    // The rename never reached the radio, so go back to the name still in use.
+    ble_name_ = previous_name_.name;
+    generated_name_active_ = previous_name_.generated;
+    keyboard_name_custom_ = previous_name_.keyboard_custom;
+    previous_name_ = {};
+    pending_ble_name_pub_ = true;
+  }
 }
 
 void IRKCaptureComponent::finish_rotation_cleanup_locked_(const char* failure_reason) {
@@ -279,6 +287,7 @@ void IRKCaptureComponent::handle_mac_rotation_(uint32_t now) {
     if (!rotation_current_locked_(generation, false)) return;
     if (rc == 0) {
       random_address_ready_ = true;
+      previous_name_ = {};  // The rename, if any, takes effect with this address.
       enc_ready_ = false;
       enc_time_ = 0;
       mac_rotation_state_ = MacRotationState::IDLE;
@@ -365,6 +374,9 @@ bool IRKCaptureComponent::request_mac_rotation_(bool refresh_name, const NameCha
     identity_refresh_pending_ = refresh_name;
     if (accepted_name) {
       ble_name_generation_++;
+      // A rename that replaces an unfinished one keeps the name still in use.
+      if (!previous_name_.saved)
+        previous_name_ = { true, ble_name_, generated_name_active_, keyboard_name_custom_ };
       ble_name_ = *accepted_name;
       generated_name_active_ = false;
       if (ble_profile_ == BLEProfile::KEYBOARD) {
@@ -396,7 +408,7 @@ bool IRKCaptureComponent::request_mac_rotation_(bool refresh_name, const NameCha
 
   if (disconnect_unavailable) {
     ESP_LOGW(TAG, "MAC rotation needs a disconnect, but the BLE worker is unavailable");
-    return true;
+    return name_change == nullptr;  // A rename was undone with its rotation.
   }
 
   // Best-effort initial stop; handle_mac_rotation_() verifies and retries.

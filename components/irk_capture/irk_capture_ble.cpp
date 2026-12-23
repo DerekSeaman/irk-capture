@@ -454,6 +454,7 @@ void IRKCaptureComponent::setup_ble() {
     g_irk_instance->mac_rotation_retries_ = 0;
     g_irk_instance->mac_rotation_ready_time_ = 0;
     g_irk_instance->identity_refresh_pending_ = false;
+    g_irk_instance->previous_name_ = {};  // The next start advertises the current name.
   };
   ble_hs_cfg.sync_cb = []() {
     ESP_LOGI(TAG, "NimBLE host synced");

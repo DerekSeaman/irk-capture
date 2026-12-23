@@ -457,6 +457,15 @@ class IRKCaptureComponent : public Component {
   // Set when a custom or generated name overrides the Keyboard default
   // ("Logitech K380"); resets on reboot or when "Logitech K380" is re-applied.
   bool keyboard_name_custom_ { false };
+  // The name in use before a rename whose address change has not finished.
+  // abort_rotation_locked_() puts it back; a finished change or a host reset,
+  // after which the new name is advertised, drops it.
+  struct PreviousName {
+    bool saved { false };
+    std::string name;
+    bool generated { false };
+    bool keyboard_custom { false };
+  } previous_name_;
   std::string manufacturer_name_ { "ESP32" };  // BLE Device Info manufacturer
   bool continuous_mode_ { true };              // Keep advertising after captures
   uint8_t max_captures_ { 10 };                // Max unique devices (0=unlimited)
