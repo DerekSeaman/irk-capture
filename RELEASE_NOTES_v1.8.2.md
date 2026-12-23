@@ -25,4 +25,4 @@ No changes. Request and reply formats are the same as in the previous release.
 - **ESPHome 2026.12 or newer is required.** This now also applies if you use the component without the base package.
 - **ESP-IDF 6.x is the preferred framework.** ESP-IDF 5.x still builds.
 - **Home Assistant 2026.9.0 or newer** should be installed before you update the device to ESPHome 2026.12. An older Home Assistant removes and recreates the device's entities when the device updates.
-- **Rebuild as usual.** Devices that track `main` pick up this version on their next build.
+- **Do a clean build.** In ESPHome Device Builder, choose **Clean Build Files**, then **Install**. Devices that track `main` pick up this version on that build.
