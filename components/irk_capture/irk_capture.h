@@ -655,13 +655,14 @@ class IRKCaptureComponent : public Component {
   bool bond_clear_pending_ { false };
   uint32_t bond_clear_host_generation_ { 0 };
   BondClearResult bond_clear_result_;
-  // Deferred disconnects (post-capture and MAC rotation) run on the host task
-  // so handle reuse cannot interleave with the generation check.
+  // Deferred disconnects (after a result, a cancelled or restarted capture, or
+  // a MAC rotation) run on the host task so handle reuse cannot interleave with
+  // the generation check.
   uint16_t pending_terminate_handle_ { BLE_HS_CONN_HANDLE_NONE };
   uint32_t pending_terminate_generation_ { 0 };
   const char* pending_terminate_context_ { nullptr };  // String literal only
   bool pending_terminate_for_rotation_ { false };
-  uint8_t pending_terminate_retries_ { 0 };      // Failed attempts of a rotation disconnect
+  uint8_t pending_terminate_retries_ { 0 };      // Failed attempts of the queued disconnect
   uint32_t pending_terminate_retry_time_ { 0 };  // Earliest retry after a transient failure
   bool pending_terminate_busy_logged_ { false };
   // A link nothing tracks (a failed CONNECT left up, or a second connection)
