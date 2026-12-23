@@ -11,7 +11,7 @@
 namespace esphome {
 namespace irk_capture {
 
-static constexpr char VERSION[] = "1.8.1";
+static constexpr char VERSION[] = "1.8.2";
 
 //======================== Component lifecycle ========================
 

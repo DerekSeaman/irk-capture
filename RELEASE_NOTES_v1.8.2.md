@@ -1,0 +1,28 @@
+# Release Notes v1.8.2
+
+IRK Capture v1.8.2 fixes label, advertising and Bluetooth recovery problems, and makes the firmware smaller on the ESP32-C3 and ESP32-S3. There are no new Status values, and the wizard API is unchanged.
+
+## What's new for you
+
+- **Express Capture labels save as you type.** A label is saved shortly after you stop typing, or when you press Enter. Before, a phone that paired while you were still in the field was recorded without its label, and the next device got it instead.
+- **Curly apostrophes are kept in labels.** Phone keyboards often type a curly apostrophe, as in "Derek’s iPhone". It is now stored as a plain one instead of being dropped.
+- **Advertising stays off when you turn it off.** On every supported chip except the original ESP32, the Bluetooth stack could restart advertising by itself after a connection failed to establish. That is now disabled.
+- **Recovery works when Bluetooth never starts.** Status now shows `failed` after 30 seconds, and the ESP32 restarts after 5 minutes if nothing has been captured. Before, repeated Bluetooth resets kept restarting both timers.
+- **Smaller firmware.** Unused Bluetooth features are left out, which saves about 30 KB of flash and 8 KB of RAM on an ESP32-C3, and about 25 KB and 7 KB on an ESP32-S3.
+
+### Behind the scenes
+
+- The base package and the component now both ask for an ESPHome update if yours is older than 2026.12, instead of failing with an unclear error.
+- CI checks the IRK verification math against published test vectors, and also runs weekly to catch breaking ESPHome releases.
+
+## Wizard API
+
+No changes. Request and reply formats are the same as in the previous release.
+
+## Upgrading
+
+- **Replace the old README example key and password.** Earlier README examples contained a working API encryption key and a fallback hotspot password that anyone can read. If your device YAML still has the key starting with `UkVQTEFD` or the password `CHANGE_ME_AP_PASSWORD`, change both. The examples now read them from your secrets.
+- **ESPHome 2026.12 or newer is required.** This now also applies if you use the component without the base package.
+- **ESP-IDF 6.x is the preferred framework.** ESP-IDF 5.x still builds.
+- **Home Assistant 2026.9.0 or newer** should be installed before you update the device to ESPHome 2026.12. An older Home Assistant removes and recreates the device's entities when the device updates.
+- **Rebuild as usual.** Devices that track `main` pick up this version on their next build.
