@@ -111,9 +111,14 @@ body:
     id: logs
     attributes:
       label: ESPHome Logs
-      description: Please paste relevant ESPHome logs here
+      description: >-
+        Please paste relevant ESPHome logs here. This issue is public, so first
+        replace every IRK and Bluetooth address (MAC) in the log. An IRK can
+        identify your phone permanently, even after you delete the issue.
       placeholder: |
         Paste logs from ESPHome Device Builder or esphome logs command
+        IRK: <removed>
+        Identity Address: <removed>
       render: shell
     validations:
       required: true
