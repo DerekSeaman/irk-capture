@@ -450,7 +450,8 @@ class IRKCaptureComponent : public Component {
   // A generated name follows subsequent address changes, including host
   // recovery. An accepted manual name leaves this mode, even if unchanged.
   bool generated_name_active_ { false };
-  // Same-value manual accepts supersede older GAP writes without another rotation.
+  // Bumped by every accepted manual name, even an unchanged one, so an older
+  // rename still in progress is rejected.
   uint32_t ble_name_generation_ { 0 };
   // Set when a custom or generated name overrides the Keyboard default
   // ("Logitech K380"); resets on reboot or when "Logitech K380" is re-applied.
