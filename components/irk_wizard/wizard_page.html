@@ -238,9 +238,11 @@ var pendingReboot = null;
 var wizardProfileReady = false;
 var seenIdentityOp = null; // last identity-refresh operation already reported
 var statusError = null;   // text of a status-poll error now on display, if any
+var notSentError = null;  // {text, polls} a restart that never left this page, if on display
 var loggedPageError = null;
 var REQUEST_TIMEOUT_MS = 5000;
 var REBOOT_WARNING_MS = 60000;
+var NOT_SENT_POLLS = 8;   // about 10 s of answered polls: time to read the message
 var LABEL_SAVE_DELAY_MS = 600;
 
 function showError(e){
@@ -428,6 +430,15 @@ function rebootDevice(){
 function changeProfile(profile,fromWizard){
   return trackReboot('/api/profile',{profile:profile},profile,fromWizard);
 }
+// The status read that comes before a restart got no answer, so the restart was
+// never sent. Saying only that a request timed out leaves that unclear.
+function notSent(profile){
+  var e=new Error('The ESP32 did not respond, so the '+(profile
+    ? 'device type change was not sent. Please select it again.'
+    : 'reboot was not sent. Please try again.'));
+  notSentError={text:e.message, polls:0};
+  return e;
+}
 async function trackReboot(url,body,profile,fromWizard){
   if(pendingReboot) return;
   clearError();
@@ -440,7 +451,9 @@ async function trackReboot(url,body,profile,fromWizard){
     var ack=await post(url,body,async function(){
       // Read a fresh baseline after earlier controls finish. Cached page state
       // may belong to a previous boot and cannot safely confirm a lost reply.
-      var before=await requestJson('/api/status');
+      var before;
+      try{ before=await requestJson('/api/status'); }
+      catch(e){ throw e.httpStatus || e.badResponse ? e : notSent(profile); }
       if(!validBootId(before.boot_id)) throw new Error('Could not read the device status. '+
         (profile ? 'Profile change' : 'Reboot')+' was not sent; please try again.');
       request.boot_id=before.boot_id;
@@ -990,6 +1003,12 @@ function refresh(){
       if(statusError!==null){
         if(el('actionError').textContent===statusError) clearError();
         statusError=null;
+      }
+      // Polls stop while the tab is hidden, so counting them keeps the message
+      // up until somebody has had time to read it.
+      if(notSentError!==null && ++notSentError.polls>=NOT_SENT_POLLS){
+        if(el('actionError').textContent===notSentError.text) clearError();
+        notSentError=null;
       }
       try{ updateClearStatus(d); render(d); }
       catch(e){ pageError(e); }
