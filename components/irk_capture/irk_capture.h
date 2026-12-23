@@ -700,6 +700,7 @@ class IRKCaptureComponent : public Component {
   std::string next_capture_label_;
   // Names the capture the next label is for. Advances with every genuine
   // capture, labeled or not, so a label saved late cannot reach the next device.
+  // setup() picks a random start, which also refuses one typed before a reboot.
   uint32_t label_slot_ { 1 };
   // Caller holds state_mutex_. Clears the label and stages the same for its
   // entity, which would otherwise keep showing a label that is no longer armed.

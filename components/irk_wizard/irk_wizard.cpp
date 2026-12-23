@@ -906,8 +906,9 @@ static esp_err_t handle_post_label(httpd_req_t* req) {
   const auto saved =
       command.capture->set_next_capture_label(label, label_slot != 0 ? &label_slot : nullptr);
   if (saved.stale) {
-    return reply_error(req, "409 Conflict",
-                       "A device was captured before this label was saved, so it was not used");
+    return reply_error(
+        req, "409 Conflict",
+        "A device was captured, or the ESP32 restarted, before this label was saved");
   }
   if (!saved.accepted) {
     return reply_error(req, "400 Bad Request",

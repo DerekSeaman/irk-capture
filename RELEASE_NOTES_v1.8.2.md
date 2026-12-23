@@ -4,7 +4,7 @@ IRK Capture v1.8.2 fixes label, advertising and Bluetooth recovery problems, and
 
 ## What's new for you
 
-- **Express Capture labels save as you type.** A label is saved shortly after you stop typing, or when you press Enter. Before, a phone that paired while you were still in the field was recorded without its label, and the next device got it instead. The box now also clears once a capture has used the label, even if your cursor is still in it. A label that reaches the ESP32 only after a capture has finished is refused instead of going to the next device, and the page tells you.
+- **Express Capture labels save as you type.** A label is saved shortly after you stop typing, or when you press Enter. Before, a phone that paired while you were still in the field was recorded without its label, and the next device got it instead. The box now also clears once a capture has used the label, even if your cursor is still in it. A label that reaches the ESP32 only after a capture has finished, or after a restart, is refused instead of going to the next device. The page tells you, and you can still choose to use it.
 - **Curly apostrophes are kept in labels.** Phone keyboards often type a curly apostrophe, as in "Derek’s iPhone". It is now stored as a plain one instead of being dropped.
 - **Advertising stays off when you turn it off.** On every supported chip except the original ESP32, the Bluetooth stack could restart advertising by itself after a connection failed to establish. That is now disabled.
 - **Recovery works when Bluetooth never starts.** Status now shows `failed` after 30 seconds, and the ESP32 restarts after 5 minutes if nothing has been captured. Before, repeated Bluetooth resets kept restarting both timers.
@@ -20,7 +20,7 @@ IRK Capture v1.8.2 fixes label, advertising and Bluetooth recovery problems, and
 
 Existing requests work as before. There is one optional addition:
 
-- `GET /api/status` returns `label_slot`, a number that changes with every new capture or re-pairing. Send it back as a quoted `label_slot` with `POST /api/label`, and the device replies `409` instead of storing the label if a capture has finished since.
+- `GET /api/status` returns `label_slot`, a number that changes with every new capture, re-pairing or restart. Send it back as a quoted `label_slot` with `POST /api/label`, and the device replies `409` instead of storing the label if it has changed.
 
 ## Upgrading
 

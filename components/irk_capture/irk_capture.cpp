@@ -29,6 +29,9 @@ void IRKCaptureComponent::setup() {
   // commands need it, and refuse a zero boot identity.
   esp_fill_random(&capture_result_.boot_id, sizeof(capture_result_.boot_id));
   if (capture_result_.boot_id == 0) capture_result_.boot_id = 1;
+  // Random too, so a label typed before a reboot does not match by accident.
+  esp_fill_random(&label_slot_, sizeof(label_slot_));
+  if (label_slot_ == 0) label_slot_ = 1;
 
   state_mutex_ = xSemaphoreCreateMutex();
   if (!state_mutex_) {

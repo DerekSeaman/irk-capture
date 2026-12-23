@@ -495,21 +495,21 @@ function wizGo(n){
 
 /* ---------- wizard actions ---------- */
 // The capture a label typed now is for. The device refuses a label whose capture
-// has already finished, which would otherwise go to the next device instead.
+// has already finished, which would otherwise go to the next device instead. It
+// also refuses one typed before a reboot: that capture may have finished too.
 function slotNow(){
-  return lastData && lastData.label_slot ? {boot_id:lastData.boot_id, id:lastData.label_slot} : null;
+  return lastData && lastData.label_slot ? String(lastData.label_slot) : null;
 }
 function labelBody(text,slot){
-  // Slots restart with the device, and a label typed before a reboot is still
-  // wanted. A refused wizard label has no slot until it is edited or sent again.
-  var now=slotNow(), body={label:text};
-  if(!slot || (now && now.boot_id!==slot.boot_id)) slot=now;
-  if(slot) body.label_slot=String(slot.id);
+  // A refused wizard label has no slot until it is edited or sent again.
+  var body={label:text};
+  slot=slot || slotNow();
+  if(slot) body.label_slot=slot;
   return body;
 }
 function labelRefused(e){
   if(e.httpStatus!==409) return false;
-  e.message='A device was captured before this label was saved, so it was not used. '+
+  e.message='A device was captured, or the ESP32 restarted, before this label was saved, so it was not used. '+
     'To use it for the next device, press Enter in the label field or Next in the wizard.';
   return true;
 }
