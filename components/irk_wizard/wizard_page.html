@@ -685,7 +685,7 @@ async function savePanelLabel(){
   if(labelHeld){ showError(labelHeld); return; }
   if(!lastData){ labelWaiting=true; showError(connectingError()); return; }
   if(pendingLabelSave && pendingLabelSave.edit===labelEdit) return;
-  var request={edit:labelEdit}; pendingLabelSave=request;
+  var request={edit:labelEdit, slot:labelSlot}; pendingLabelSave=request;
   clearError();
   try{
     var saved=await post('/api/label',labelBody(el('label').value,labelSlot));
@@ -704,7 +704,11 @@ async function savePanelLabel(){
     // Retain the draft so leaving the field again can retry a failed save.
     // A refused one waits for Enter: typing on or leaving the field must not
     // give it to the next device.
-    if(labelRefused(e)){ labelHeld=e; refresh(); showError(e); }
+    // It says nothing about a label since started for another capture.
+    if(labelRefused(e)){
+      refresh();
+      if(request.slot===labelSlot){ labelHeld=e; showError(e); }
+    }
     else if(request.edit===labelEdit) showError(e);
   }finally{
     if(pendingLabelSave===request) pendingLabelSave=null;
