@@ -211,7 +211,7 @@ struct CaptureResult {
   std::string irk;
   std::string device_mac;
   IrkCheck verification { IrkCheck::UNCHECKED };
-  // The connection that produced this result. In the baseline begin_capture()
+  // The connection that produced this result. In the baseline arm_capture()
   // returns, it is instead the newest connection when the capture started: a
   // result from that connection or an earlier one belongs to an earlier run.
   uint32_t connection_generation { 0 };
@@ -387,16 +387,15 @@ class IRKCaptureComponent : public Component {
   bool stop_advertising(bool host_task = false, uint32_t hold_off = 0);
   void set_advertising_requested(bool requested);
   CaptureResult get_capture_result();
-  // Main-task wizard action: claim a baseline and request advertising in the
-  // same state transaction, then let the normal BLE start gates run. It is
-  // arm_capture() followed by start_advertising().
+  // arm_capture() followed by start_advertising(), for main-task callers that
+  // hold no lock. The wizard calls the two separately.
   CaptureResult begin_capture();
-  // The state transaction alone: takes only state_mutex_ and makes no direct
-  // BLE call, so a caller may hold its own lock across it (the wizard holds
-  // snapshot_mutex_, giving the order snapshot_mutex_ -> state_mutex_). It
-  // cancels any connection already up and queues its disconnect with
-  // terminate_bounded_(), which only notifies the BLE worker task.
-  // Follow it with start_advertising() once that lock is released.
+  // Claims a baseline and requests advertising in one state transaction. Takes
+  // only state_mutex_ and makes no direct BLE call, so a caller may hold its own
+  // lock across it (the wizard holds snapshot_mutex_, giving the order
+  // snapshot_mutex_ -> state_mutex_). It cancels any connection already up and
+  // queues its disconnect with terminate_bounded_(), which only notifies the BLE
+  // worker task. Follow it with start_advertising() once that lock is released.
   CaptureResult arm_capture();
   // Wizard cancellation can run on the HTTP task. BLE termination is queued
   // on the host task and the wizard defers the advertising stop to the main task.
