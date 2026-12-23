@@ -387,9 +387,6 @@ class IRKCaptureComponent : public Component {
   bool stop_advertising(bool host_task = false, uint32_t hold_off = 0);
   void set_advertising_requested(bool requested);
   CaptureResult get_capture_result();
-  // arm_capture() followed by start_advertising(), for main-task callers that
-  // hold no lock. The wizard calls the two separately.
-  CaptureResult begin_capture();
   // Claims a baseline and requests advertising in one state transaction. Takes
   // only state_mutex_ and makes no direct BLE call, so a caller may hold its own
   // lock across it (the wizard holds snapshot_mutex_, giving the order

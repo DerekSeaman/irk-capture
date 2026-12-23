@@ -407,14 +407,6 @@ CaptureResult IRKCaptureComponent::get_capture_result() {
   return capture_result_;
 }
 
-CaptureResult IRKCaptureComponent::begin_capture() {
-  const CaptureResult baseline = arm_capture();
-  // A capture between this transaction and the BLE call can request OFF.
-  // start_advertising() rechecks intent so one-shot auto-stop still wins.
-  start_advertising();
-  return baseline;
-}
-
 CaptureResult IRKCaptureComponent::arm_capture() {
   CaptureResult baseline;
   uint16_t previous_handle;
