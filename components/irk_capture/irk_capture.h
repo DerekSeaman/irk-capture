@@ -201,6 +201,7 @@ enum class BondRead : uint8_t { NO_BOND, READ_ERROR, IRK, NO_IRK, INVALID_IRK };
 struct LabelUpdateResult {
   bool accepted { false };
   std::string stored_label;
+  bool stale { false };  // Refused: a capture finished since the label was typed.
 };
 
 // Last successful genuine capture, retained after transient status and entity
@@ -266,6 +267,7 @@ struct SessionState {
 // read under one lock so they agree with each other.
 struct LiveControls {
   std::string next_capture_label;
+  uint32_t label_slot { 0 };  // See label_slot_.
   BLEProfile profile { BLEProfile::KEYBOARD };
   bool advertising_requested { false };
   bool stop_after_capture { false };
@@ -426,8 +428,10 @@ class IRKCaptureComponent : public Component {
   // again, or whose key changed, takes it too, replacing its old label. Keeps
   // [A-Za-z0-9 _-'] up to CAPTURE_LABEL_MAX_LEN chars, storing a curly
   // apostrophe (U+2019) as a plain one; "" clears it; unusable/space-only
-  // text is rejected and the current label kept.
-  LabelUpdateResult set_next_capture_label(const std::string& value);
+  // text is rejected and the current label kept. With expected_slot, a label
+  // meant for a capture that has already finished is refused too.
+  LabelUpdateResult set_next_capture_label(const std::string& value,
+                                           const uint32_t* expected_slot = nullptr);
   // Clears visible history, retaining deduplication/capture accounting. The
   // NimBLE task clears stored bonds only when no peer is connected.
   void forget_all_bonds();
@@ -694,6 +698,9 @@ class IRKCaptureComponent : public Component {
   bool stop_after_capture_ { false };
   // Consumed by the next genuine capture, including a re-pair.
   std::string next_capture_label_;
+  // Names the capture the next label is for. Advances with every genuine
+  // capture, labeled or not, so a label saved late cannot reach the next device.
+  uint32_t label_slot_ { 1 };
   // Caller holds state_mutex_. Clears the label and stages the same for its
   // entity, which would otherwise keep showing a label that is no longer armed.
   void consume_capture_label_() {

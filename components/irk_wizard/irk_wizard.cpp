@@ -703,9 +703,11 @@ static esp_err_t handle_get_status(httpd_req_t* req) {
   // same goes for the controls: the page refreshes right after a command, and
   // a start acknowledged as ready next to stale advertising=false would tell
   // the user that advertising is off.
+  uint32_t label_slot = 0;
   if (self->irk_capture()) {
     irk_capture::LiveControls live = self->irk_capture()->get_live_controls();
     s.next_capture_label = std::move(live.next_capture_label);
+    label_slot = live.label_slot;
     s.profile = irk_capture::ble_profile_name(live.profile);
     s.advertising = live.advertising_requested;
     s.stop_after_capture = live.stop_after_capture;
@@ -728,10 +730,12 @@ static esp_err_t handle_get_status(httpd_req_t* req) {
   };
   const bool skip_history = history_unchanged(req, s);
   std::string head;
-  head.reserve(416);
+  head.reserve(440);
   add_number(head, "{\"boot_id\":", s.capture_result.boot_id);
   add_string(head, ",\"status\":\"", s.status);
   add_string(head, ",\"next_capture_label\":\"", s.next_capture_label);
+  // The page sends this back with a label; see handle_post_label().
+  add_number(head, ",\"label_slot\":", label_slot);
   add_string(head, ",\"advertised_name\":\"", s.advertised_name);
   add_string(head, ",\"profile\":\"", s.profile);
   add_bool(head, ",\"advertising\":", s.advertising);
@@ -895,7 +899,16 @@ static esp_err_t handle_post_label(httpd_req_t* req) {
   if (!json_extract_string(command.body, "label", label)) {
     return reply_error(req, "400 Bad Request", "label must be a string");
   }
-  const auto saved = command.capture->set_next_capture_label(label);
+  // Optional, so other clients can still set a label without it.
+  uint32_t label_slot = 0;
+  if (!optional_quoted_id(command.body, "label_slot", label_slot))
+    return reply_error(req, "400 Bad Request", "label_slot must be a quoted ID");
+  const auto saved =
+      command.capture->set_next_capture_label(label, label_slot != 0 ? &label_slot : nullptr);
+  if (saved.stale) {
+    return reply_error(req, "409 Conflict",
+                       "A device was captured before this label was saved, so it was not used");
+  }
   if (!saved.accepted) {
     return reply_error(req, "400 Bad Request",
                        "label needs letters, digits, spaces, hyphens, underscores or apostrophes");

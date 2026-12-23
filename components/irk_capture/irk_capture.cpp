@@ -459,7 +459,8 @@ bool IRKCaptureComponent::get_stop_after_capture() {
   return stop_after_capture_;
 }
 
-LabelUpdateResult IRKCaptureComponent::set_next_capture_label(const std::string& value) {
+LabelUpdateResult IRKCaptureComponent::set_next_capture_label(const std::string& value,
+                                                              const uint32_t* expected_slot) {
   // Labels aren't advertised over the air, so they get a longer budget than
   // the 12-byte BLE-name cap, and an apostrophe for names like "Dave's iPhone".
   // Everything kept is safe unescaped inside format_history_json_()'s strings.
@@ -505,6 +506,8 @@ LabelUpdateResult IRKCaptureComponent::set_next_capture_label(const std::string&
   }
   {
     MutexGuard lock(state_mutex_);
+    if (expected_slot != nullptr && *expected_slot != label_slot_)
+      return { false, next_capture_label_, true };
     next_capture_label_ = sanitized;
     pending_label_val_ = sanitized;
     pending_label_pub_ = true;
@@ -547,6 +550,7 @@ LiveControls IRKCaptureComponent::get_live_controls() {
   MutexGuard lock(state_mutex_);
   LiveControls controls;
   controls.next_capture_label = next_capture_label_;
+  controls.label_slot = label_slot_;
   controls.profile = selected_profile_();
   controls.advertising_requested = advertising_requested_;
   controls.stop_after_capture = stop_after_capture_;

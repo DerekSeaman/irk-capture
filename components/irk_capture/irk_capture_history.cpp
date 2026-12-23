@@ -175,6 +175,7 @@ void IRKCaptureComponent::restore_capture_history_(IRKCacheEntry& entry,
   // A genuine re-pair can rename a visible entry. Preserve the existing
   // name when the user did not supply a replacement.
   entry.in_history = true;
+  if (++label_slot_ == 0) label_slot_ = 1;
   if (!next_capture_label_.empty()) {
     entry.label = next_capture_label_;
     out_decision.label = next_capture_label_;
