@@ -634,8 +634,8 @@ void IRKWizardComponent::loop() {
 
   // Each refresh takes irk_capture's state_mutex_, which the NimBLE task also
   // contends for during pairing, and copies the capture history whenever it
-  // has changed. Poll briskly
-  // only while someone is actually using the wizard; otherwise back right off.
+  // has changed. Poll briskly only while someone is actually using the wizard;
+  // otherwise back right off.
   uint32_t now = millis();
   const bool active = (now - last_request_ms_.load(std::memory_order_relaxed)) < 30000;
   if (now - last_snapshot_ms_ < (active ? 500 : 5000)) return;
