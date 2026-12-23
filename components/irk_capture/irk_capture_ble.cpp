@@ -418,8 +418,12 @@ void IRKCaptureComponent::setup_ble() {
     g_irk_instance->host_synced_ = false;
     MutexGuard lock(g_irk_instance->state_mutex_);
     g_irk_instance->host_generation_++;
-    g_irk_instance->host_wait_since_ = deadline_after(now_ms(), 0);
-    g_irk_instance->host_wait_log_time_ = 0;
+    // An unresponsive controller resets the host again about every 2 s. Keep the
+    // start of the stall, or report_host_stall_() would never reach its limits.
+    if (g_irk_instance->host_wait_since_ == 0) {
+      g_irk_instance->host_wait_since_ = deadline_after(now_ms(), 0);
+      g_irk_instance->host_wait_log_time_ = 0;
+    }
     if (g_irk_instance->identity_refresh_result_.state == IdentityRefreshState::PENDING) {
       g_irk_instance->identity_refresh_result_.state = IdentityRefreshState::FAILED;
     }
