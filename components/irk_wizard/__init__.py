@@ -138,10 +138,9 @@ async def to_code(config):
     cg.add(var.set_port(config[CONF_PORT]))
     cg.add(var.set_auth(config[CONF_USERNAME], config[CONF_PASSWORD]))
 
-    # ESPHome 2026.9+ excludes built-in ESP-IDF components unless requested
+    # ESPHome excludes built-in ESP-IDF components unless requested
     # (cannot assume web_server: is configured to pull in esp_http_server).
-    if hasattr(esp32, "include_builtin_idf_component"):
-        esp32.include_builtin_idf_component("esp_http_server")
+    esp32.include_builtin_idf_component("esp_http_server")
 
     # Running a second esp_http_server alongside ESPHome's web_server: (default
     # max_open_sockets=7 plus listen/ctrl sockets), API, OTA, and mDNS can

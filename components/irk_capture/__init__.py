@@ -110,6 +110,9 @@ def validate_continuous_mode_config(config):
 
 
 CONFIG_SCHEMA = cv.All(
+    # Also covers installs without the base package. Keep in step with its
+    # min_version.
+    cv.require_esphome_version(2026, 12, 0),
     cv.Schema(
         {
             cv.GenerateID(): cv.declare_id(IRKCaptureComponent),
@@ -153,13 +156,10 @@ async def to_code(config):
             conf,
         )
 
-    # ESPHome 2026.9+ excludes built-in ESP-IDF components unless requested;
+    # ESPHome excludes built-in ESP-IDF components unless requested;
     # the sdkconfig options below enable NimBLE but do not pull "bt" back into
     # the build (leaving host/ble_gap.h missing).
-    if hasattr(esp32, "request_bluetooth"):
-        esp32.request_bluetooth()
-    elif hasattr(esp32, "include_builtin_idf_component"):
-        esp32.include_builtin_idf_component("bt")
+    esp32.request_bluetooth()
 
     # NimBLE / Bluetooth sdkconfig — SINGLE SOURCE OF TRUTH.
     # These are applied after the esp32 platform processes the user's YAML
