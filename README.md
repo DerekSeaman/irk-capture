@@ -391,7 +391,7 @@ The package also adds the **Stop Advertising After Capture** entity. When it's O
 
 **Clear Pairings** clears the session history and reports when stored pairings have actually been removed. The wizard waits for that result before it lets you start pairing. If a device is connected or Bluetooth is busy, follow the displayed retry instructions; clearing the history alone does not mean the pairings were removed. It doesn't reset the capture limit or clear the last IRK from the sensors.
 
-When pairing, look for the Bluetooth name shown in the wizard. It shows the name the ESP32 is currently advertising. The Keyboard profile starts as **Logitech K380**. Renaming the device uses your chosen name, while **Refresh BLE Identity** generates a name such as `IRK HR 7F3A` (Heart Sensor) or `IRK KB 7F3A` (Keyboard). These changes last until the next reboot.
+When pairing, look for the Bluetooth name shown in the wizard. It shows the name the ESP32 uses whenever advertising is on. The Keyboard profile starts as **Logitech K380**. Renaming the device uses your chosen name, while **Refresh BLE Identity** generates a name such as `IRK HR 7F3A` (Heart Sensor) or `IRK KB 7F3A` (Keyboard). These changes last until the next reboot.
 
 ![IRK Wizard steps 1 through 5](docs/wizard-2.jpg)
 
@@ -512,7 +512,7 @@ The log also says which kind of address the device connected from. A device on a
 
 ### Upgrading to a New Version
 
-If your device YAML still has the API key starting with `UkVQTEFD` or the hotspot password `CHANGE_ME_AP_PASSWORD` from an earlier README example, replace both, because anyone can read them. A new API key needs one install over USB; the [v1.8.2 release notes](RELEASE_NOTES_v1.8.2.md#upgrading) have the steps.
+If your device YAML still has the API key starting with `UkVQTEFD` or the hotspot password `CHANGE_ME_AP_PASSWORD` from an earlier README example, replace each one you still use, because anyone can read them. A key or password that is already private can stay. A new API key needs one install over USB; the [v1.8.2 release notes](RELEASE_NOTES_v1.8.2.md#upgrading) have the steps.
 
 When upgrading IRK Capture to a new version, always perform a clean build to ensure all component changes are fully compiled:
 
