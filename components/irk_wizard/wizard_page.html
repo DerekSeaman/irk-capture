@@ -29,7 +29,7 @@ button{font:inherit;font-weight:600;font-size:13px;border:1px solid var(--border
 color:var(--ink1);border-radius:8px;padding:10px 14px;cursor:pointer}
 button.primary{background:var(--accent);color:var(--accentInk);border-color:var(--accent)}
 button.danger{color:var(--red);border-color:#4a2a26}
-button:disabled{opacity:.45;cursor:default}
+button:disabled,input:disabled{opacity:.45;cursor:default}
 button.big{display:block;width:100%;padding:14px;font-size:15px;margin-bottom:18px}
 .toggle{display:flex;justify-content:space-between;align-items:center}
 .switch{width:38px;height:22px;border-radius:99px;background:var(--border);position:relative;cursor:pointer;flex:none;border:0;padding:0}
@@ -102,7 +102,7 @@ ol.pair li{margin-bottom:5px}
     <div class="stepno">Step 2 of 5</div>
     <h2>Whose device is this?</h2>
     <p class="help">Optional. The name is stored with the captured key so you can tell them apart later.</p>
-    <input type="text" id="wizLabel" placeholder="e.g. Derek's iPhone" maxlength="@CAPTURE_LABEL_MAX_LEN@">
+    <input type="text" id="wizLabel" disabled placeholder="e.g. Derek's iPhone" maxlength="@CAPTURE_LABEL_MAX_LEN@">
     <div class="btnrow"><button class="primary" onclick="wizSaveLabel()">Next</button>
       <button onclick="wizGo(1)">Back</button></div>
   </div>
@@ -179,7 +179,7 @@ ol.pair li{margin-bottom:5px}
     </select>
     <div style="height:10px"></div>
     <label>Label this capture (optional)</label>
-    <input type="text" id="label" placeholder="e.g. Derek's iPhone" maxlength="@CAPTURE_LABEL_MAX_LEN@">
+    <input type="text" id="label" disabled placeholder="e.g. Derek's iPhone" maxlength="@CAPTURE_LABEL_MAX_LEN@">
     <div class="btnrow">
       <button class="primary" id="advBtn">Start Advertising</button>
       <button id="freshIdBtn">Refresh BLE Identity</button>
@@ -220,7 +220,6 @@ var labelHeld = null;        // why the device refused this label; saves wait fo
 var pendingLabelSave = null;
 var labelSlot = null;        // capture the panel label was typed for; see slotNow()
 var wizLabelSlot = null;     // the same for the wizard label
-var labelWaiting = false;    // the panel label is saved once the first status arrives
 var labelTimer = null;       // saves the panel label shortly after typing stops
 var awaitingCapture = false;
 var captureRun = 0;
@@ -508,11 +507,6 @@ function labelBody(text,slot){
   if(slot) body.label_slot=slot;
   return body;
 }
-// Until the first status arrives there is no slot, so a label sent now could
-// reach the wrong device.
-function connectingError(){
-  return new Error('Still connecting to the ESP32, so the label is not saved yet.');
-}
 function labelRefused(e){
   if(e.httpStatus!==409) return false;
   e.message='A device was captured, or the ESP32 restarted, before this label was saved, so it was not used. '+
@@ -526,7 +520,6 @@ async function wizSaveLabel(){
   // poll the page has not seen yet. Saving it could re-arm a label another
   // capture already used, so only the user's own edit is sent.
   if(!wizLabelDirty){ clearError(); wizGo(3); return; }
-  if(!lastData){ showError(connectingError()); return; }
   var request={run:wizardRun, visit:wizLabelVisit, edit:wizLabelEdit}; wizLabelSave=request;
   // Only a reply to the step the user is still on may show an error or move
   // the wizard: they may have left it, gone Back, or started a new run.
@@ -683,7 +676,6 @@ async function savePanelLabel(){
   clearTimeout(labelTimer);
   if(!labelDirty) return;
   if(labelHeld){ showError(labelHeld); return; }
-  if(!lastData){ labelWaiting=true; showError(connectingError()); return; }
   if(pendingLabelSave && pendingLabelSave.edit===labelEdit) return;
   var request={edit:labelEdit, slot:labelSlot}; pendingLabelSave=request;
   clearError();
@@ -899,10 +891,9 @@ function renderCaptureStep(d,advName){
 }
 function render(d){
   var advName = d.advertised_name || '-';
-  // A label typed before the first status is for the capture that comes next.
-  if(labelDirty && !labelSlot) labelSlot=slotNow();
-  if(wizLabelDirty && !wizLabelSlot) wizLabelSlot=slotNow();
-  if(labelWaiting){ labelWaiting=false; savePanelLabel(); }
+  // Disabled until now: a label typed before the first status could belong to a
+  // capture that finished before the page learned its slot.
+  el('label').disabled=el('wizLabel').disabled=false;
   renderPanel(d,advName);
   reportIdentityFailure(d);
   renderHistory(d);
