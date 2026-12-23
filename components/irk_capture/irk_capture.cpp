@@ -473,7 +473,13 @@ LabelUpdateResult IRKCaptureComponent::set_next_capture_label(const std::string&
   // Everything kept is safe unescaped inside build_history_json()'s strings.
   std::string sanitized;
   sanitized.reserve(value.size());
-  for (char c : value) {
+  for (size_t i = 0; i < value.size(); i++) {
+    char c = value[i];
+    // Phone keyboards often type a curly apostrophe (U+2019); store the plain one.
+    if (value.compare(i, 3, "\xE2\x80\x99") == 0) {
+      c = '\'';
+      i += 2;
+    }
     if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == ' ' ||
         c == '-' || c == '_' || c == '\'') {
       sanitized += c;
