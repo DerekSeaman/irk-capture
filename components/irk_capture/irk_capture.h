@@ -427,8 +427,9 @@ class IRKCaptureComponent : public Component {
   // Sanitizes, trims, stores, and returns the label for the next device added
   // or restored to visible history (consumed once). A visible device paired
   // again, or whose key changed, takes it too, replacing its old label. Keeps
-  // [A-Za-z0-9 _-'] up to CAPTURE_LABEL_MAX_LEN chars; "" clears it;
-  // unusable/space-only text is rejected and the current label kept.
+  // [A-Za-z0-9 _-'] up to CAPTURE_LABEL_MAX_LEN chars, storing a curly
+  // apostrophe (U+2019) as a plain one; "" clears it; unusable/space-only
+  // text is rejected and the current label kept.
   LabelUpdateResult set_next_capture_label(const std::string& value);
   // Clears visible history, retaining deduplication/capture accounting. The
   // NimBLE task clears stored bonds only when no peer is connected.
