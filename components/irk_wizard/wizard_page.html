@@ -217,6 +217,7 @@ var wizardRun = 0;           // bumped each time the wizard opens
 var wizLabelVisit = 0;       // bumped each time step 2 is entered
 var labelEdit = 0;
 var pendingLabelSave = null;
+var labelTimer = null;       // saves the panel label shortly after typing stops
 var awaitingCapture = false;
 var captureRun = 0;
 var captureAttempt = null;
@@ -237,6 +238,7 @@ var statusError = null;   // text of a status-poll error now on display, if any
 var loggedPageError = null;
 var REQUEST_TIMEOUT_MS = 5000;
 var REBOOT_WARNING_MS = 60000;
+var LABEL_SAVE_DELAY_MS = 600;
 
 function showError(e){
   el('actionError').textContent=e.message || 'Request failed. Please try again.';
@@ -644,6 +646,7 @@ function pairSteps(){
 
 /* ---------- panel wiring ---------- */
 async function savePanelLabel(){
+  clearTimeout(labelTimer);
   if(!labelDirty || (pendingLabelSave && pendingLabelSave.edit===labelEdit)) return;
   var request={edit:labelEdit}; pendingLabelSave=request;
   clearError();
@@ -653,7 +656,9 @@ async function savePanelLabel(){
     if(request.edit===labelEdit){
       // Keep the draft protected until the device acknowledges it. An older
       // save must never replace text entered while that request was in flight.
-      el('label').value=saved.label;
+      // Leave the text alone while the user is still in the field: the device
+      // trims spaces, which would eat the one just typed between two words.
+      if(document.activeElement!==el('label')) el('label').value=saved.label;
       if(lastData) lastData.next_capture_label=saved.label;
       labelDirty=false;
     }
@@ -665,7 +670,14 @@ async function savePanelLabel(){
     if(pendingLabelSave===request) pendingLabelSave=null;
   }
 }
-el('label').addEventListener('input',function(){labelDirty=true; ++labelEdit;});
+// Advertising is usually on already, so a phone can pair while the cursor is
+// still in this field. Waiting for blur would miss that capture and label the
+// next one instead.
+el('label').addEventListener('input',function(){
+  labelDirty=true; ++labelEdit;
+  clearTimeout(labelTimer); labelTimer=setTimeout(savePanelLabel,LABEL_SAVE_DELAY_MS);
+});
+el('label').addEventListener('keydown',function(ev){ if(ev.key==='Enter') return savePanelLabel(); });
 el('label').addEventListener('blur',savePanelLabel);
 el('wizLabel').addEventListener('input',function(){ wizLabelDirty=true; ++wizLabelEdit; });
 el('profile').addEventListener('change',function(){return changeProfile(el('profile').value)});
