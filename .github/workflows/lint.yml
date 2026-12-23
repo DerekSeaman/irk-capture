@@ -308,6 +308,43 @@ jobs:
             return 0;
           }
           EOF
+          cat > "${RUNNER_TEMP}/aes_block_test.cpp" <<'EOF'
+          #include "aes_block.h"
+          #include <cassert>
+          #include <cstdio>
+          #include <cstring>
+
+          using esphome::irk_capture::aes128_encrypt_block;
+
+          static void check(const uint8_t (&key)[16], const uint8_t (&in)[16],
+                            const uint8_t (&expected)[16]) {
+            uint8_t out[16] = {};
+            assert(aes128_encrypt_block(key, in, out) == 0);
+            assert(std::memcmp(out, expected, 16) == 0);
+          }
+
+          int main() {
+            // FIPS-197, C.1.
+            check({ 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
+                    0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f },
+                  { 0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77,
+                    0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff },
+                  { 0x69, 0xc4, 0xe0, 0xd8, 0x6a, 0x7b, 0x04, 0x30,
+                    0xd8, 0xcd, 0xb7, 0x80, 0x70, 0xb4, 0xc5, 0x5a });
+            // Core Spec Vol 3, Part H, D.7: the answer rpa_check_test.cpp stands in for.
+            check({ 0xec, 0x02, 0x34, 0xa3, 0x57, 0xc8, 0xad, 0x05,
+                    0x34, 0x10, 0x10, 0xa6, 0x0a, 0x39, 0x7d, 0x9b },
+                  { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x70, 0x81, 0x94 },
+                  { 0x15, 0x9d, 0x5f, 0xb7, 0x2e, 0xbe, 0x23, 0x11,
+                    0xa4, 0x8c, 0x1b, 0xdc, 0xc4, 0x0d, 0xfb, 0xaa });
+          #ifdef IRK_CAPTURE_USE_PSA_AES
+            printf("aes_block (PSA): all assertions passed\n");
+          #else
+            printf("aes_block (mbedtls/aes.h): all assertions passed\n");
+          #endif
+            return 0;
+          }
+          EOF
       - name: Build and run
         run: |
           for t in identity_name:irk_capture rpa_check:irk_capture wizard_util:irk_wizard; do
@@ -317,6 +354,20 @@ jobs:
               -I "components/${component}" \
               "${RUNNER_TEMP}/${name}_test.cpp" -o "${RUNNER_TEMP}/${name}_test"
             "${RUNNER_TEMP}/${name}_test"
+          done
+
+      # Ubuntu's mbedTLS has both APIs aes_block.h can use: the legacy one that
+      # ESP-IDF 5 builds take, and PSA, which ESP-IDF 6 builds take.
+      - name: Test AES against mbedTLS
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libmbedtls-dev
+          for api in "" -DIRK_CAPTURE_USE_PSA_AES; do
+            g++ -std=c++17 -Wall -Wextra -Werror ${api} \
+              -I components/irk_capture \
+              "${RUNNER_TEMP}/aes_block_test.cpp" -o "${RUNNER_TEMP}/aes_block_test" \
+              -lmbedcrypto
+            "${RUNNER_TEMP}/aes_block_test"
           done
 
   # Compile both components so C++ API drift, invalid code generation, or
